@@ -1,6 +1,6 @@
 # MQTT-Vertrag v1 – herdr-ha-bridge ↔ Home Assistant
 
-Stand: 28.10.2026 · **v1.1** (Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
+Stand: 28.10.2026 · **v1.1.1** (Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
 
 Geprüft gegen: Herdr 0.9.4-preview.2026-10-14 (Protokoll 22, `contracts/herdr-api.schema.json`), Strata 0.2.7 (`contracts/strata-control.md`), HA Core 2026.10.4 mit Mosquitto 7.1.2.
 
@@ -308,6 +308,7 @@ Den Benutzernamen der HA-Integration und die bestehenden Rechte (Discovery ander
 | Version | Datum | Änderung | Wirkung |
 |---|---|---|---|
 | 1.0 | 28.10.2026 | erste Fassung, von Tobias freigegeben | – |
+| 1.1.1 | 28.10.2026 | §14.6: Hochrisiko-Hinweis mit approval_id + Auflösung, resolved mit Agent/Werkzeug, Attribute für Jobs und Bridge-Info, ts-Format, `ruht` in options | Bridge + HA |
 | 1.1 | 28.10.2026 | §14: Freigaben, Kommandos, Jobs, Steuer-Entities, Status `ruht`, `mode`, `clock_skew_s`, ACL-Ergänzung, erweiterte Herdr-Allowlist | Bridge + HA: Phase 4 |
 | 1.0.1 | 28.10.2026 | §4.2/§5.5: periodischer Abgleich ohne `offline`; §5.5: `events_lost`-Signal und fehlendes Umbenennungs-Ereignis dokumentiert; §13 Auslegungen: (a) `value_template` ergibt bei `v` ≠ 1 oder fehlendem Feld `None` → HA `unknown`; (b) bei ID-Kollision behält der erste Agent `id_stable`, nur `~2`, `~3` … bekommen `false`; (c) Attribute von `sensor.agents_overview` = genau `agents`, `counts`, `truncated`, `ts` | Bridge: periodischen Abgleich anpassen. HA: keine Änderung nötig |
 
@@ -362,3 +363,11 @@ Restrisiko unverändert: Der interne Benutzer `homeassistant` ist Superuser (P8)
 ### 14.5 Herdr-Methoden der Bridge ab Phase 4 (Allowlist im Code, erweitert)
 
 Zusätzlich zu den sieben lesenden Methoden: `agent.send_keys` (nur Taste `esc`, nur für `agent_stop`), `agent.prompt` (nur Prompt-Text aus `jobs.yaml`), `pane.split` (nur im `target`-Workspace eines Jobs, `--no-focus`), `agent.start` (nur `kind` aus `jobs.yaml`, mit `agent_name`). Alles andere wirft weiterhin. `workspace.create`, `pane.close`, `agent.rename`, `pane.send_text` u. a. bleiben verboten.
+
+### 14.6 Nachtrag v1.1.1 (Rückfragen HA-Agent Q-1 bis Q-5, 28.10.2026)
+
+1. **`herdr/event/approval_requested` mit `risk: "high"`** trägt eine `approval_id` (ohne `nonce`). Die Bridge veröffentlicht dazu `approval_resolved` mit `outcome: "terminal"`, sobald der Agent den Zustand `blocked` verlässt (Entscheidung am Terminal, Herdr-Ereignis), spätestens nach 30 min mit `outcome: "expired"`. Hochrisiko-Hinweise stehen nicht in `herdr/state/approvals`.
+2. **`herdr/event/approval_resolved`** enthält zusätzlich `id`, `workspace`, `label`, `tool`, `risk` (für Logbuch und Aufräumen). Neue `outcome`-Werte: `allowed`, `denied`, `expired`, `cancelled`, `terminal`.
+3. **Attribute statt eigener Sensoren:** `select.agents_job` erhält `json_attributes_topic: herdr/state/jobs` (Attribut `jobs` mit `id`, `title`, `risk`, `available`, `reason`). `binary_sensor.agent_bridge_online` erhält `json_attributes_topic: herdr/bridge/info` (u. a. `clock_skew_s`, `last_resync_reason`, Versionen). Beide ohne Wirkung auf den Zustand.
+4. **`ts` von HA:** Die Bridge akzeptiert jedes ISO-8601-Datum mit Zeitzone bis 40 Zeichen, z. B. `2026-10-28T17:16:20.089541+00:00` (Mikrosekunden, `+00:00`).
+5. **`ruht`** gehört in `options` von `sensor.local_ai_status` (`device_class: enum`), sonst verwirft HA den Zustand.
