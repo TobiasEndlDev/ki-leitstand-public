@@ -1,0 +1,125 @@
+using System.Reflection;
+using HerdrBridge.Agents;
+using HerdrBridge.Config;
+using HerdrBridge.Herdr;
+using HerdrBridge.Logging;
+using HerdrBridge.Mqtt;
+using HerdrBridge.Secrets;
+using HerdrBridge.Strata;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace HerdrBridge;
+
+public static class Program
+{
+    public static async Task<int> Main(string[] args)
+    {
+        var dryRun = args.Contains("--dry-run");
+        var console = dryRun || args.Contains("--console");
+        var configPath = ArgValue(args, "--config") ?? BridgeConfig.DefaultPath;
+        if (!console)
+        {
+            Core.ConsoleWindow.HideIfOwnedAlone();
+        }
+
+        BridgeConfig config;
+        try
+        {
+            config = File.Exists(configPath) ? BridgeConfig.Load(configPath) : new BridgeConfig();
+            if (!dryRun && string.IsNullOrWhiteSpace(config.Mqtt.Host))
+            {
+                throw new InvalidDataException($"mqtt.host fehlt (Konfiguration: {configPath})");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or InvalidDataException or YamlDotNet.Core.YamlException)
+        {
+            await Console.Error.WriteLineAsync("Konfiguration ungültig: " + ex.Message).ConfigureAwait(false);
+            return 2;
+        }
+
+        var version = typeof(Program).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
+            ?.Split('+')[0] ?? "0.0.0";
+
+        var builder = Host.CreateApplicationBuilder(new HostApplicationBuilderSettings { Args = [], DisableDefaults = true });
+        builder.Logging.ClearProviders();
+        builder.Logging.SetMinimumLevel(LogLevel.Trace);
+        var level = Enum.TryParse<LogLevel>(config.Logging.Level, ignoreCase: true, out var l) ? l : LogLevel.Information;
+        builder.Logging.AddProvider(new JsonLineLoggerProvider(
+            config.Logging.ResolvedDirectory,
+            (long)config.Logging.MaxFileMegabytes * 1024 * 1024,
+            config.Logging.MaxFiles,
+            console && !dryRun,
+            level));
+
+        AddBridgeServices(builder.Services, config, version, dryRun);
+
+        using var host = builder.Build();
+        var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HerdrBridge");
+        logger.LogInformation("herdr-ha-bridge {Version} startet (dry-run: {DryRun}, Herdr-Protokoll erwartet {Protocol})",
+            version, dryRun, config.Herdr.ExpectedProtocol);
+        await host.RunAsync().ConfigureAwait(false);
+        logger.LogInformation("herdr-ha-bridge beendet");
+        return 0;
+    }
+
+    public static void AddBridgeServices(IServiceCollection services, BridgeConfig config, string version, bool dryRun)
+    {
+        services.AddSingleton(config);
+        services.AddSingleton(config.Mqtt);
+        services.AddSingleton(config.Strata);
+        services.AddSingleton(config.Herdr);
+        services.AddSingleton(config.Agents);
+        services.AddSingleton(TimeProvider.System);
+        services.AddSingleton<ISecretSource, WindowsSecretSource>();
+
+        services.AddSingleton(sp => new BridgeHub(
+            sp.GetRequiredService<TimeProvider>(), config.Agents, config.Herdr.ExpectedProtocol, version,
+            sp.GetRequiredService<ILogger<BridgeHub>>()));
+
+        services.AddSingleton<IHerdrTransport>(_ => new NamedPipeHerdrTransport(
+            NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath), TimeSpan.FromSeconds(2)));
+        services.AddSingleton(sp => new HerdrClient(sp.GetRequiredService<IHerdrTransport>(),
+            TimeSpan.FromSeconds(config.Herdr.RequestTimeoutSeconds)));
+        services.AddSingleton<AgentTracker>();
+        services.AddSingleton<IStrataProbe>(_ => new StrataProbe(config.Strata));
+
+        // Reihenfolge der Dienste: zuerst die MQTT-Seite (hängt den Sink an), dann die Quellen.
+        if (dryRun)
+        {
+            services.AddSingleton<DryRunSink>();
+            services.AddHostedService<DryRunService>();
+        }
+        else
+        {
+            services.AddHostedService<MqttConnectionService>();
+        }
+
+        services.AddHostedService<AgentsPublisher>();
+        services.AddHostedService<HerdrMonitor>();
+        services.AddHostedService<StrataMonitor>();
+    }
+
+    private static string? ArgValue(string[] args, string name)
+    {
+        var idx = Array.IndexOf(args, name);
+        return idx >= 0 && idx + 1 < args.Length ? args[idx + 1] : null;
+    }
+}
+
+/// <summary>Zusammenfassung und 5-min-Neuveröffentlichung von <c>herdr/state/agents</c>.</summary>
+public sealed class AgentsPublisher(BridgeHub hub) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await hub.RunAgentsLoopAsync(stoppingToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Beenden
+        }
+    }
+}

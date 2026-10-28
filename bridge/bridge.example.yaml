@@ -1,0 +1,47 @@
+# herdr-ha-bridge – Beispielkonfiguration (Phase 3)
+#
+# Echte Datei: %APPDATA%\herdr-ha-bridge\bridge.yaml  (nie ins Repo)
+# Keine Secrets hier:
+#   - MQTT-Passwort: Windows-Anmeldeinformationsspeicher, generische Anmeldeinformation mit dem Ziel
+#     aus mqtt.credential_target (Benutzername egal, Kennwort = Mosquitto-Passwort von herdr_bridge)
+#   - Strata-Key: Benutzer-Umgebungsvariable STRATA_API_KEY (wird bei jeder Abfrage gelesen)
+# Platzhalter in <…> müssen ersetzt werden, sonst startet die Bridge nicht.
+
+mqtt:
+  host: "<HA_TS_IP>"            # Tailscale-IP von Home Assistant (Mosquitto)
+  port: 1883
+  username: herdr_bridge
+  credential_target: herdr-ha-bridge/mqtt
+  client_id: herdr-ha-bridge    # fest (Vertrag §2)
+  keepalive_seconds: 30
+  max_backoff_seconds: 60
+
+strata:
+  host: 127.0.0.1
+  port: <STRATA_PORT>
+  # voller Pfad, Umgebungsvariablen erlaubt
+  cli_path: '%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd'
+  poll_interval_s: 30
+  http_timeout_s: 5
+  command_timeout_s: 20
+
+herdr:
+  # leer = HERDR_SOCKET_PATH (falls gesetzt), sonst %APPDATA%\herdr\herdr.sock
+  socket_path:
+  expected_protocol: 22
+  resync_interval_s: 600        # Sicherheitsnetz: vollständiger Abgleich alle 10 min
+  request_timeout_s: 5
+  max_backoff_s: 30
+
+agents:
+  max_agents: 50                # darüber: truncated = true (Vertrag §5.1)
+  coalesce_ms: 250
+  republish_interval_s: 300
+  event_throttle_s: 5
+
+logging:
+  # leer = %LOCALAPPDATA%\herdr-ha-bridge\logs
+  directory:
+  level: Information
+  max_file_mb: 5
+  max_files: 5

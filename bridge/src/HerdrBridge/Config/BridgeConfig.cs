@@ -1,0 +1,134 @@
+using YamlDotNet.Serialization;
+using YamlDotNet.Serialization.NamingConventions;
+
+namespace HerdrBridge.Config;
+
+/// <summary>Inhalt von bridge.yaml. Enthält nie Secrets.</summary>
+public sealed class BridgeConfig
+{
+    public MqttConfig Mqtt { get; set; } = new();
+    public StrataConfig Strata { get; set; } = new();
+    public HerdrConfig Herdr { get; set; } = new();
+    public AgentsConfig Agents { get; set; } = new();
+    public LoggingConfig Logging { get; set; } = new();
+
+    public static string DefaultPath =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
+
+    public static BridgeConfig Load(string path)
+    {
+        var yaml = File.ReadAllText(path);
+        return Parse(yaml);
+    }
+
+    public static BridgeConfig Parse(string yaml)
+    {
+        var deserializer = new DeserializerBuilder()
+            .WithNamingConvention(UnderscoredNamingConvention.Instance)
+            .Build();
+        var config = deserializer.Deserialize<BridgeConfig?>(yaml) ?? new BridgeConfig();
+        config.Validate();
+        return config;
+    }
+
+    public void Validate()
+    {
+        var errors = new List<string>();
+        if (Mqtt.Port is <= 0 or > 65535) errors.Add("mqtt.port");
+        if (Strata.Port is <= 0 or > 65535) errors.Add("strata.port");
+        if (Strata.PollIntervalSeconds < 5) errors.Add("strata.poll_interval_s (>= 5)");
+        if (Herdr.ExpectedProtocol == 0) errors.Add("herdr.expected_protocol");
+        if (Herdr.ResyncIntervalSeconds < 30) errors.Add("herdr.resync_interval_s (>= 30)");
+        if (Agents.MaxAgents is < 1 or > 500) errors.Add("agents.max_agents (1..500)");
+        if (ContainsPlaceholder(Mqtt.Host)) errors.Add("mqtt.host enthält noch einen Platzhalter");
+        if (ContainsPlaceholder(Strata.CliPath)) errors.Add("strata.cli_path enthält noch einen Platzhalter");
+        if (errors.Count > 0)
+        {
+            throw new InvalidDataException("bridge.yaml ungültig: " + string.Join(", ", errors));
+        }
+    }
+
+    private static bool ContainsPlaceholder(string? value) => value is not null && value.Contains('<');
+}
+
+public sealed class MqttConfig
+{
+    public string Host { get; set; } = "";
+    public int Port { get; set; } = 1883;
+    public string Username { get; set; } = "herdr_bridge";
+
+    /// <summary>Ziel der generischen Anmeldeinformation im Windows-Anmeldeinformationsspeicher.</summary>
+    public string CredentialTarget { get; set; } = "herdr-ha-bridge/mqtt";
+
+    public string ClientId { get; set; } = "herdr-ha-bridge";
+    public int KeepaliveSeconds { get; set; } = 30;
+    public int MaxBackoffSeconds { get; set; } = 60;
+}
+
+public sealed class StrataConfig
+{
+    public string Host { get; set; } = "127.0.0.1";
+    public int Port { get; set; } = 8080;
+
+    /// <summary>Voller Pfad zu strata.cmd; Umgebungsvariablen (%LOCALAPPDATA%) werden aufgelöst.</summary>
+    public string CliPath { get; set; } = @"%LOCALAPPDATA%\Strata\terminal\current\bin\strata.cmd";
+
+    [YamlMember(Alias = "poll_interval_s")]
+    public int PollIntervalSeconds { get; set; } = 30;
+
+    [YamlMember(Alias = "http_timeout_s")]
+    public int HttpTimeoutSeconds { get; set; } = 5;
+
+    [YamlMember(Alias = "command_timeout_s")]
+    public int CommandTimeoutSeconds { get; set; } = 20;
+
+    public string ResolvedCliPath => Environment.ExpandEnvironmentVariables(CliPath);
+}
+
+public sealed class HerdrConfig
+{
+    /// <summary>Leer → HERDR_SOCKET_PATH → %APPDATA%\herdr\herdr.sock.</summary>
+    public string? SocketPath { get; set; }
+
+    public uint ExpectedProtocol { get; set; } = 22;
+
+    [YamlMember(Alias = "resync_interval_s")]
+    public int ResyncIntervalSeconds { get; set; } = 600;
+
+    [YamlMember(Alias = "request_timeout_s")]
+    public int RequestTimeoutSeconds { get; set; } = 5;
+
+    [YamlMember(Alias = "max_backoff_s")]
+    public int MaxBackoffSeconds { get; set; } = 30;
+}
+
+public sealed class AgentsConfig
+{
+    public int MaxAgents { get; set; } = 50;
+
+    [YamlMember(Alias = "coalesce_ms")]
+    public int CoalesceMilliseconds { get; set; } = 250;
+
+    [YamlMember(Alias = "republish_interval_s")]
+    public int RepublishIntervalSeconds { get; set; } = 300;
+
+    [YamlMember(Alias = "event_throttle_s")]
+    public int EventThrottleSeconds { get; set; } = 5;
+}
+
+public sealed class LoggingConfig
+{
+    /// <summary>Leer → %LOCALAPPDATA%\herdr-ha-bridge\logs.</summary>
+    public string? Directory { get; set; }
+
+    public string Level { get; set; } = "Information";
+
+    [YamlMember(Alias = "max_file_mb")]
+    public int MaxFileMegabytes { get; set; } = 5;
+
+    public int MaxFiles { get; set; } = 5;
+
+    public string ResolvedDirectory => string.IsNullOrWhiteSpace(Directory)
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "herdr-ha-bridge", "logs")
+        : Environment.ExpandEnvironmentVariables(Directory);
+}

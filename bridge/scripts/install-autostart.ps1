@@ -1,0 +1,115 @@
+﻿#Requires -Version 5.1
+<#
+.SYNOPSIS
+  Richtet herdr-ha-bridge als Aufgabe "bei Anmeldung" im eigenen Benutzerkonto ein (ohne Adminrechte).
+
+.DESCRIPTION
+  1. Veröffentlicht die Bridge nach %LOCALAPPDATA%\herdr-ha-bridge\app (dotnet publish, Release).
+  2. Legt %APPDATA%\herdr-ha-bridge\bridge.yaml aus der Beispieldatei an, falls sie fehlt (danach anpassen!).
+  3. Registriert die Aufgabe \ki-leitstand\herdr-ha-bridge: Trigger "bei Anmeldung" dieses Benutzers,
+     interaktiv, eingeschränkte Rechte, Neustart bei Fehler, keine Laufzeitbegrenzung, nur eine Instanz.
+  Die Aufgabe wird NICHT gestartet, außer mit -StartNow.
+
+  Adminrechte: nicht nötig, solange die Aufgabe nur für den eigenen Benutzer gilt. Meldet Windows
+  "Zugriff verweigert", ist das ein ADMIN-SCHRITT: dieses Skript dann in einer PowerShell
+  "Als Administrator" ausführen (die Aufgabe läuft trotzdem im Benutzerkonto, nicht als Admin).
+
+  Secrets: Das Skript liest oder schreibt keine Secrets. Es prüft nur, ob die Anmeldeinformation
+  herdr-ha-bridge/mqtt existiert (cmdkey /list zeigt keine Kennwörter).
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File bridge\scripts\install-autostart.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File bridge\scripts\install-autostart.ps1 -StartNow
+#>
+[CmdletBinding()]
+param(
+    [switch]$StartNow,
+    [switch]$SkipPublish
+)
+
+$ErrorActionPreference = 'Stop'
+
+$TaskName = 'herdr-ha-bridge'
+$TaskPath = '\ki-leitstand\'
+$AppDir = Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\app'
+$ConfigDir = Join-Path $env:APPDATA 'herdr-ha-bridge'
+$ConfigFile = Join-Path $ConfigDir 'bridge.yaml'
+$Exe = Join-Path $AppDir 'herdr-ha-bridge.exe'
+
+$RepoBridge = Split-Path -Parent $PSScriptRoot           # ...\bridge
+$Project = Join-Path $RepoBridge 'src\HerdrBridge\HerdrBridge.csproj'
+$Example = Join-Path $RepoBridge 'bridge.example.yaml'
+
+# 1. Veröffentlichen
+if (-not $SkipPublish) {
+    Write-Host "Veröffentliche Bridge nach $AppDir ..."
+    $running = Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+    if ($running -and $running.State -eq 'Running') {
+        Write-Host 'Laufende Aufgabe wird für das Update gestoppt.'
+        Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+        Start-Sleep -Seconds 2
+    }
+    & dotnet publish $Project -c Release -o $AppDir --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish fehlgeschlagen (Exit $LASTEXITCODE)" }
+}
+if (-not (Test-Path $Exe)) { throw "Programm nicht gefunden: $Exe" }
+
+# 2. Konfiguration
+if (-not (Test-Path $ConfigFile)) {
+    New-Item -ItemType Directory -Force -Path $ConfigDir | Out-Null
+    Copy-Item $Example $ConfigFile
+    Write-Warning "Konfiguration angelegt: $ConfigFile - Platzhalter <HA_TS_IP> und <STRATA_PORT> ersetzen, sonst startet die Bridge nicht."
+} else {
+    Write-Host "Konfiguration vorhanden: $ConfigFile"
+}
+if ((Get-Content $ConfigFile -Raw) -match '<[A-Z_]+>') {
+    Write-Warning 'bridge.yaml enthält noch Platzhalter.'
+}
+
+# Secret-Prüfung ohne Werte
+$cred = & cmdkey.exe /list:herdr-ha-bridge/mqtt 2>$null | Out-String
+if ($cred -notmatch 'herdr-ha-bridge/mqtt') {
+    Write-Warning 'Anmeldeinformation herdr-ha-bridge/mqtt fehlt. Anlegen (Kennwort wird abgefragt, nicht im Verlauf):'
+    Write-Host  '  cmdkey /generic:herdr-ha-bridge/mqtt /user:herdr_bridge /pass'
+}
+if (-not [Environment]::GetEnvironmentVariable('STRATA_API_KEY', 'User')) {
+    Write-Warning 'Benutzer-Umgebungsvariable STRATA_API_KEY fehlt: local_ai meldet dann "unbekannt" (detail no_key).'
+}
+
+# 3. Aufgabe registrieren
+$userId = [System.Security.Principal.WindowsIdentity]::GetCurrent().Name
+$action = New-ScheduledTaskAction -Execute $Exe -WorkingDirectory $AppDir
+$trigger = New-ScheduledTaskTrigger -AtLogOn -User $userId
+$trigger.Delay = 'PT30S'   # Herdr und Tailscale Zeit zum Starten geben
+$principal = New-ScheduledTaskPrincipal -UserId $userId -LogonType Interactive -RunLevel Limited
+$settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 5 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -MultipleInstances IgnoreNew `
+    -StartWhenAvailable
+
+try {
+    Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Action $action -Trigger $trigger `
+        -Principal $principal -Settings $settings -Force `
+        -Description 'herdr-ha-bridge: spiegelt Herdr-Agenten und Strata nach MQTT (nur lesend, Phase 3)' | Out-Null
+} catch [Microsoft.Management.Infrastructure.CimException] {
+    if ($_.Exception.Message -match 'Zugriff|Access') {
+        Write-Error 'ADMIN-SCHRITT: Registrieren der Aufgabe wurde verweigert. Skript in einer PowerShell "Als Administrator" erneut ausführen (mit -SkipPublish).'
+        exit 1
+    }
+    throw
+}
+Write-Host "Aufgabe $TaskPath$TaskName registriert (bei Anmeldung von $userId, +30 s)."
+
+if ($StartNow) {
+    Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+    Write-Host 'Aufgabe gestartet.'
+}
+
+Write-Host ''
+Write-Host "Logs:    $(Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\logs\herdr-ha-bridge.log')"
+Write-Host "Start:   Start-ScheduledTask -TaskPath '$TaskPath' -TaskName '$TaskName'"
+Write-Host "Stopp:   Stop-ScheduledTask  -TaskPath '$TaskPath' -TaskName '$TaskName'"
+Write-Host "Status:  Get-ScheduledTask   -TaskPath '$TaskPath' -TaskName '$TaskName' | Get-ScheduledTaskInfo"
