@@ -31,7 +31,19 @@ public static class Program
         BridgeConfig config;
         try
         {
+            // Ausdrücklich angegebene Konfiguration muss existieren (sonst liefe die Bridge still mit Standardwerten).
+            if (ArgValue(args, "--config") is not null && !File.Exists(configPath))
+            {
+                throw new InvalidDataException($"Konfigurationsdatei nicht gefunden: {configPath}");
+            }
+
             config = File.Exists(configPath) ? BridgeConfig.Load(configPath) : new BridgeConfig();
+
+            // Kommandos aus Datei nur im Dry-Run und nur mit ausdrücklich gesetztem Herdr-Socket (nie implizit die Arbeits-Session).
+            if (ArgValue(args, "--command-file") is not null && (!dryRun || string.IsNullOrWhiteSpace(config.Herdr.SocketPath)))
+            {
+                throw new InvalidDataException("--command-file nur mit --dry-run und gesetztem herdr.socket_path");
+            }
             if (!dryRun && string.IsNullOrWhiteSpace(config.Mqtt.Host))
             {
                 throw new InvalidDataException($"mqtt.host fehlt (Konfiguration: {configPath})");
