@@ -93,7 +93,26 @@ public sealed class HerdrMonitor : BackgroundService
         {
             try
             {
-                await ResyncAsync(reason, stoppingToken).ConfigureAwait(false);
+                var full = true;
+                if (reason == ResyncReasons.Periodic && _current is not null)
+                {
+                    try
+                    {
+                        // Vertrag v1.0.1 §5.5: Abo läuft weiter, herdr/bridge/herdr bleibt online.
+                        await PeriodicResyncAsync(stoppingToken).ConfigureAwait(false);
+                        full = false;
+                    }
+                    catch (HerdrException ex) when (ex is not HerdrProtocolMismatchException)
+                    {
+                        _logger.LogWarning("Periodischer Abgleich gescheitert ({Error}) → vollständiger Ablauf mit offline", ex.Message);
+                    }
+                }
+
+                if (full)
+                {
+                    await ResyncAsync(reason, stoppingToken).ConfigureAwait(false);
+                }
+
                 backoff = TimeSpan.FromSeconds(1);
                 reason = await RunLiveAsync(stoppingToken).ConfigureAwait(false);
                 _logger.LogInformation("Neuabgleich nötig: {Reason}", reason);
@@ -158,8 +177,32 @@ public sealed class HerdrMonitor : BackgroundService
         var first = await _client.GetSnapshotAsync(ct).ConfigureAwait(false);
         await CheckProtocolAsync(first, ct).ConfigureAwait(false);
 
-        // Abo zuerst, dann der maßgebliche Snapshot (§4.2). Kommt eine neue Pane dazwischen, einmal wiederholen.
-        SessionSnapshot snapshot = first;
+        // Abo zuerst, dann der maßgebliche Snapshot (§4.2).
+        var (snapshot, cutoff) = await SubscribeAndSnapshotAsync(first, ct).ConfigureAwait(false);
+        await FinishResyncAsync(snapshot, cutoff, marker, reason, goOnline: true, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Periodischer Abgleich (Vertrag v1.0.1 §5.5): Abo bleibt bestehen, kein offline. Fehlt einer neuen Pane
+    /// das Abo, wird überlappend neu abonniert. Jeder Fehler fällt auf den vollständigen Ablauf zurück.
+    /// </summary>
+    private async Task PeriodicResyncAsync(CancellationToken ct)
+    {
+        var marker = _client.Transport.ReadInstanceMarker();
+        var snapshot = await _client.GetSnapshotAsync(ct).ConfigureAwait(false);
+        var cutoff = Interlocked.Read(ref _seq);
+        await CheckProtocolAsync(snapshot, ct).ConfigureAwait(false);
+        if (!snapshot.Panes.All(p => _subscribedPanes.Contains(p.PaneId)))
+        {
+            (snapshot, cutoff) = await SubscribeAndSnapshotAsync(snapshot, ct).ConfigureAwait(false);
+        }
+
+        await FinishResyncAsync(snapshot, cutoff, marker, ResyncReasons.Periodic, goOnline: false, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>Abo für alle Panes des Snapshots, dann maßgeblicher Snapshot; kommt eine neue Pane dazwischen, wiederholen.</summary>
+    private async Task<(SessionSnapshot Snapshot, long Cutoff)> SubscribeAndSnapshotAsync(SessionSnapshot snapshot, CancellationToken ct)
+    {
         long cutoff = 0;
         for (var attempt = 0; attempt < 3; attempt++)
         {
@@ -173,6 +216,12 @@ public sealed class HerdrMonitor : BackgroundService
             }
         }
 
+        return (snapshot, cutoff);
+    }
+
+    private async Task FinishResyncAsync(SessionSnapshot snapshot, long cutoff, string? marker, string reason, bool goOnline,
+        CancellationToken ct)
+    {
         var now = _time.GetUtcNow();
         var transitions = new List<AgentTransition>(_tracker.ApplySnapshot(snapshot, now));
 
@@ -206,7 +255,11 @@ public sealed class HerdrMonitor : BackgroundService
         _lastMarker = marker;
         await _hub.SetInfoAsync(new BridgeInfo(snapshot.Version, snapshot.Protocol, _config.ExpectedProtocol, now, reason), ct)
             .ConfigureAwait(false);
-        await _hub.SetHerdrOnlineAsync(true, ct).ConfigureAwait(false);
+        if (goOnline)
+        {
+            await _hub.SetHerdrOnlineAsync(true, ct).ConfigureAwait(false);
+        }
+
         _everOnline = true;
 
         foreach (var t in transitions)

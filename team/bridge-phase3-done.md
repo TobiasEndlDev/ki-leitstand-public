@@ -2,7 +2,7 @@
 
 Von: Bridge-Entwickler (P3) · Stand: 28.10.2026 · Branch `bridge-dev` (nicht gepusht, nicht gemergt)
 
-Kurz: .NET-10-Worker `herdr-ha-bridge` spiegelt Herdr-Agenten und Strata **nur lesend** nach MQTT nach `contracts/mqtt-v1.md` v1.0. `dotnet build`/`dotnet test` grün (152 Tests). Dry-Run gegen die echte Session läuft; Latenz Statuswechsel → `herdr/state/agents` 146–226 ms (gegen echten Herdr-Server in eigener Test-Session). Keine Vertragsänderung nötig; drei Auslegungen und ein paar Befunde unten.
+Kurz: .NET-10-Worker `herdr-ha-bridge` spiegelt Herdr-Agenten und Strata **nur lesend** nach MQTT nach `contracts/mqtt-v1.md` **v1.0.1** (Nachtrag §7). `dotnet build`/`dotnet test` grün (153 Tests). Dry-Run gegen die echte Session läuft; Latenz Statuswechsel → `herdr/state/agents` 146–226 ms (gegen echten Herdr-Server in eigener Test-Session). Keine Vertragsänderung nötig; drei Auslegungen und ein paar Befunde unten.
 
 ---
 
@@ -169,3 +169,19 @@ Das Skript veröffentlicht nach `%LOCALAPPDATA%\herdr-ha-bridge\app`, legt die K
 ### Logs
 
 `%LOCALAPPDATA%\herdr-ha-bridge\logs\herdr-ha-bridge.log` (JSON-Zeilen). Wichtige Meldungen: `Abgleich abgeschlossen: Grund …`, `Herdr-Abonnement beendet: events_lost`, `MQTT verbunden …`, `MQTT-Passwort fehlt …`, `Lokale KI: …`.
+
+## 7. Nachtrag – Antworten des Koordinators umgesetzt (Vertrag v1.0.1)
+
+Grundlage: `team/bridge-phase3-answers.md` und `contracts/mqtt-v1.md` v1.0.1 (Haupt-Repo, `main`).
+
+- **Auslegungen 1–3** (§4 oben) sind als §13 (a)–(c) bestätigt; Code unverändert.
+- **Periodischer Abgleich ohne `offline`** (§5.5): Bei `periodic` läuft das Abo weiter, `herdr/bridge/herdr` bleibt `online`. Ablauf: Snapshot → Protokoll prüfen → (nur falls eine Pane noch kein Abo hat: überlappend neu abonnieren + erneuter Snapshot) → Zustand ersetzen → zeitlich unklare Ereignisse per `pane.get` nachprüfen → `herdr/state/agents` sofort → `info` mit `last_resync_reason: periodic` → Ereignisse `source: resync`. Scheitert dabei etwas (Snapshot-Fehler, Abo-Ende), folgt der volle Ablauf mit `offline`. Protokoll ≠ 22 → wie bisher `offline` + `protocol_mismatch`. Alle anderen Gründe unverändert mit `offline`. Code: `HerdrMonitor.PeriodicResyncAsync`; gemeinsamer Teil in `SubscribeAndSnapshotAsync`/`FinishResyncAsync`.
+- **Tests:** `PeriodicResync_StaysOnline_KeepsSubscription_ReplacesState` (keine Nachricht auf `herdr/bridge/herdr`, kein neues Abo, ohne Ereignis verpasster Wechsel kommt als `source: resync`, Abo liefert danach weiter) und `PeriodicResync_SnapshotFails_FallsBackToOfflineFlow` (Snapshot-Fehler → `offline` → nach Erholung `online`).
+- **Strata-Textzeile:** im Vertrag nachgetragen; Verhalten unverändert. **MQTTnet 4.x** bestätigt.
+- `bridge_version` bleibt `0.3.0` (Version der Bridge, nicht des Vertrags); die Vertragsversion wird nur in Kommentaren/Doku genannt (v1.0.1).
+- Offene Punkte 1 und 3 aus §5 sind damit erledigt. Offen bleiben: `default_entity_id` live prüfen (HA-Agent), `done` nur per Replay/Unit getestet, Lauf gegen den echten Broker nach T5 (Koordinator), Autostart-Skript nicht ausgeführt.
+
+```
+dotnet build HerdrBridge.slnx   →   0 Warnung(en), 0 Fehler
+dotnet test  HerdrBridge.slnx   →   Bestanden! Fehler: 0, erfolgreich: 153, gesamt: 153 (3 Läufe stabil)
+```

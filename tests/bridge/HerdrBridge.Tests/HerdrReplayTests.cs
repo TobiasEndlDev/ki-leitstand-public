@@ -272,13 +272,48 @@ public class HerdrReplayTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task PeriodicResync_RunsWithReasonPeriodic()
+    public async Task PeriodicResync_StaysOnline_KeepsSubscription_ReplacesState()
     {
         Config.ResyncIntervalSeconds = 2;
         await StartBridgeAsync();
         await WaitHerdrOnline();
+        var subscriptionsBefore = _server.SubscriptionRequests.Count;
+        _sink.Clear();
+
+        // Wechsel ohne Ereignis: nur der periodische Abgleich kann ihn finden.
+        await _server.SetStatusAsync("w4:p1", "blocked", emit: false);
+
         await _sink.WaitForAsync(m => m.Topic == Topics.Info && m.Json.GetProperty("last_resync_reason").GetString() == "periodic",
             TimeSpan.FromSeconds(8));
+        var ev = await WaitEvent(Topics.EventAgentBlocked, e => e.GetProperty("id").GetString() == "leitstand-bau/lead");
+        Assert.Equal("resync", ev.Json.GetProperty("source").GetString());
+        await WaitAgents(s => AgentById(s, "leitstand-bau/lead").GetProperty("status").GetString() == "blocked");
+
+        // Vertrag v1.0.1 §5.5: keine offline-Phase, kein neues Abo, Ereignisse kommen weiter an.
+        Assert.DoesNotContain(_sink.Messages, m => m.Topic == Topics.HerdrLink);
+        Assert.Equal(subscriptionsBefore, _server.SubscriptionRequests.Count);
+        Assert.Equal(1, _server.SubscriberCount);
+        await _server.SetStatusAsync("w4:p2", "done");
+        await WaitEvent(Topics.EventAgentDone, e => e.GetProperty("id").GetString() == "leitstand-bau/worker");
+    }
+
+    [Fact]
+    public async Task PeriodicResync_SnapshotFails_FallsBackToOfflineFlow()
+    {
+        Config.ResyncIntervalSeconds = 2;
+        await StartBridgeAsync();
+        await WaitHerdrOnline();
+        _sink.Clear();
+
+        _server.FailSnapshots = true;
+        await _sink.WaitForAsync(m => m.Topic == Topics.HerdrLink && m.Payload == Topics.Offline, TimeSpan.FromSeconds(8));
+        _server.FailSnapshots = false;
+
+        await WaitHerdrOnline();
+        var messages = _sink.Messages.ToList();
+        var offlineIdx = messages.FindIndex(m => m.Topic == Topics.HerdrLink && m.Payload == Topics.Offline);
+        var onlineIdx = messages.FindIndex(m => m.Topic == Topics.HerdrLink && m.Payload == Topics.Online);
+        Assert.True(offlineIdx < onlineIdx);
     }
 
     [Fact]

@@ -45,6 +45,9 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
 
     public bool Running => _cts is not null;
 
+    /// <summary>Solange true, beantwortet der Server <c>session.snapshot</c> mit einem Fehler (Abos bleiben bestehen).</summary>
+    public volatile bool FailSnapshots;
+
     public void Start()
     {
         _cts = new CancellationTokenSource();
@@ -197,6 +200,10 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
             string response;
             switch (method)
             {
+                case "session.snapshot" when FailSnapshots:
+                    response = Error(id, "internal", "snapshot failed (test)");
+                    break;
+
                 case "session.snapshot":
                     string snap;
                     lock (_snapshotLock)
