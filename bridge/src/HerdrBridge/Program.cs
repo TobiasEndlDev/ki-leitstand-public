@@ -19,6 +19,10 @@ public static class Program
         var dryRun = args.Contains("--dry-run");
         var console = dryRun || args.Contains("--console");
         var configPath = ArgValue(args, "--config") ?? BridgeConfig.DefaultPath;
+        if (!console)
+        {
+            Core.ConsoleWindow.HideIfOwnedAlone();
+        }
 
         BridgeConfig config;
         try
