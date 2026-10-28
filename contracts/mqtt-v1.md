@@ -362,7 +362,7 @@ Restrisiko unverändert: Der interne Benutzer `homeassistant` ist Superuser (P8)
 
 ### 14.5 Herdr-Methoden der Bridge ab Phase 4 (Allowlist im Code, erweitert)
 
-Zusätzlich zu den sieben lesenden Methoden: `agent.send_keys` (nur Taste `esc`, nur für `agent_stop`), `agent.prompt` (nur Prompt-Text aus `jobs.yaml`), `pane.split` (nur im `target`-Workspace eines Jobs, `--no-focus`), `agent.start` (nur `kind` aus `jobs.yaml`, mit `agent_name`). Alles andere wirft weiterhin. `workspace.create`, `pane.close`, `agent.rename`, `pane.send_text` u. a. bleiben verboten.
+Zusätzlich zu den sieben lesenden Methoden: `agent.read` (nur `source: visible`, ≤ 40 Zeilen, nur zur Erkennung des Vertrauensdialogs vor dem Job-Prompt, approval-v1 §10.1), `agent.send_keys` (nur Taste `esc`, nur für `agent_stop`), `agent.prompt` (nur Prompt-Text aus `jobs.yaml`), `pane.split` (nur im `target`-Workspace eines Jobs, `--no-focus`), `agent.start` (nur `kind` aus `jobs.yaml`, mit `agent_name`). Alles andere wirft weiterhin. `workspace.create`, `pane.close`, `agent.rename`, `pane.send_text` u. a. bleiben verboten.
 
 ### 14.6 Nachtrag v1.1.1 (Rückfragen HA-Agent Q-1 bis Q-5, 28.10.2026)
 
