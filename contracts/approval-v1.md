@@ -1,0 +1,100 @@
+# Freigabe-Vertrag v1 – Hook `herdr-approve` ↔ Bridge ↔ HA
+
+Stand: 28.10.2026 · **v1.0** (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
+
+Grundlage: Briefing D9, D10, §8 (Grundsätze 2–3), Phase 4 Punkt 4, Anhang A. Hook-Format geprüft gegen die Claude-Code-Doku (Hooks, Ereignis `PermissionRequest`, Stand 28.10.2026). Claude Code 2.1.292 installiert. **Der Bridge-Entwickler prüft das Ausgabeformat zusätzlich live** mit einem Test-Agenten in einer eigenen Herdr-Test-Session.
+
+---
+
+## 1. Grundsätze
+
+1. **Fail-closed heißt hier „ohne Entscheidung beenden“:** Der Hook gibt nichts aus und endet mit Exit 0. Dann bleibt Claude Codes normale Rückfrage im Terminal stehen. Exit 2 wird bei `PermissionRequest` ignoriert und ist kein Weg zum Ablehnen.
+2. **Erlauben nur nach Tobias' Tippen**, einmalig, für genau diesen einen Werkzeug-Aufruf. Der Hook gibt nie `updatedPermissions` aus (kein „immer erlauben“) und nie `updatedInput` (der Befehl bleibt wie angezeigt).
+3. **Hochrisiko (D10) ist vom Handy nie freigebbar.** Die Bridge veröffentlicht dann nur einen Hinweis „Wartet am Terminal (Hochrisiko)“ ohne Aktionen.
+4. **Nichts ist geraten:** Unbekanntes Werkzeug, unlesbare Eingabe oder fehlende Herdr-Zuordnung → Hochrisiko bzw. ohne Entscheidung beenden.
+5. Kein Sprachmodell entscheidet. Die Einstufung nimmt deterministischer Code vor (Hook **und** Bridge prüfen unabhängig voneinander).
+
+## 2. Ablauf (Anhang A, präzisiert)
+
+| # | Wer | Was |
+|---|---|---|
+| 1 | Claude Code | ruft `herdr-approve` mit dem `PermissionRequest`-JSON auf stdin auf |
+| 2 | Hook | `HERDR_ENV` ≠ `1` → sofort ohne Entscheidung beenden |
+| 3 | Hook | Hochrisiko-Prüfung §5. Bei Treffer: Bridge kurz benachrichtigen (`kind: high_risk`, best effort, 2 s), dann ohne Entscheidung beenden |
+| 4 | Hook | Anfrage an die Bridge über die Named Pipe §3 und warten. Bridge nicht erreichbar → ohne Entscheidung beenden |
+| 5 | Bridge | eigene Hochrisiko-Prüfung §5, Rate-Limit §7, Zuordnung Pane → Agent-ID. Scheitert etwas → Antwort `no_decision` |
+| 6 | Bridge | Freigabe anlegen: `approval_id` (UUID v4), `nonce` (128 Bit, base64url), `expires_at` = jetzt + 300 s. Veröffentlicht `herdr/state/approvals` (retained) und `herdr/event/approval_requested` |
+| 7 | HA | Push **nur** an das Android-Handy (F-8/E-A) mit den Aktionen „Einmal erlauben“ und „Ablehnen“, Tag `approval-<approval_id>` |
+| 8 | Tobias | tippt → HA-Automation veröffentlicht `herdr/cmd/approval` (Schema `cmd.schema.json`, Aktion `approval`) |
+| 9 | Bridge | prüft §6 → Antwort an den wartenden Hook: `allow` oder `deny` |
+| 10 | Hook | gibt das JSON aus §4 aus, Exit 0 |
+| 11 | Bridge | `herdr/event/approval_resolved` und `herdr/cmd_result/<request_id>`, entfernt die Freigabe aus `herdr/state/approvals`, Audit §8 |
+| 12 | HA | räumt die Benachrichtigung ab (`clear_notification`, gleicher Tag) |
+| – | Frist | Nach 300 s ohne gültige Entscheidung antwortet die Bridge `no_decision` → Hook endet ohne Ausgabe; `approval_resolved` mit `outcome: expired` |
+
+## 3. Kanal Hook ↔ Bridge
+
+- **Named Pipe** `\\.\pipe\herdr-ha-bridge-approve`. Zugriff per Pipe-ACL nur für das eigene Benutzerkonto (B7: gleiches Konto ist ohnehin Vertrauensbereich). **Kein TCP-Port** (sonst Sperr-Regel-Pflicht, siehe Phase 1).
+- Eine Anfrage je Verbindung, NDJSON, UTF-8, je Zeile ≤ 64 KB.
+- **Anfrage Hook → Bridge:**
+  ```json
+  {"v":1,"kind":"approval","herdr_pane_id":"w4:p2","herdr_workspace_id":"w4","session_id":"…","tool_use_id":"toolu_…","tool_name":"Bash","tool_input":{"command":"npm test"},"cwd":"C:\\…"}
+  ```
+  `kind`: `approval` oder `high_risk`. `tool_input` kürzt der Hook vorher: Strings ≤ 2000 Zeichen, höchstens 20 Felder.
+- **Antwort Bridge → Hook** (erst nach Entscheidung oder Frist): `{"v":1,"decision":"allow"|"deny"|"no_decision","approval_id":"…","reason":"…"}`.
+- Hook-Gesamtfrist 330 s (300 s Freigabe + Puffer). Danach beendet sich der Hook selbst ohne Entscheidung.
+
+## 4. Ausgabe des Hooks an Claude Code
+
+Erlauben (genau so, ohne weitere Felder):
+```json
+{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow","message":"Einmal erlaubt in Home Assistant (Freigabe <approval_id>)"}}}
+```
+Ablehnen:
+```json
+{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"In Home Assistant abgelehnt (Freigabe <approval_id>)"}}}
+```
+Ohne Entscheidung: keine Ausgabe, Exit 0.
+
+**Registrierung** (F-7: ja, aber erst nach dem Review und mit Tobias' OK zur konkreten Änderung an `%USERPROFILE%\.claude\settings.json`): zusätzlicher Eintrag unter `hooks.PermissionRequest`, `matcher: "*"`, `type: command`, Pfad zu `herdr-approve.exe`, `timeout: 360` (Sekunden, > Frist). Bestehende Einträge (Herdr-Integration `SessionStart`) bleiben unverändert. Hinweis aus der Doku: Liefern mehrere `PermissionRequest`-Hooks Entscheidungen, setzt sich ein `allow` durch. Deshalb darf es neben `herdr-approve` keinen weiteren erlaubenden `PermissionRequest`-Hook geben (Prüfpunkt für den Reviewer).
+
+## 5. Hochrisiko (D10) – deterministische Liste
+
+Einstufung „hoch“, wenn **eines** zutrifft. Groß-/Kleinschreibung egal, Pfade normalisiert (`/` ↔ `\`, `~`, `%USERPROFILE%`, `$env:`).
+
+| Gruppe | Regel |
+|---|---|
+| Löschen außerhalb des Repos | `rm`, `del`, `rmdir`, `rd`, `Remove-Item`, `erase` mit einem Ziel außerhalb von `cwd` bzw. des Git-Wurzelordners von `cwd`, **oder** mit `-r`/`-Recurse`/`/s` plus Wildcard, **oder** Ziel nicht auflösbar |
+| History umschreiben | `git push` mit `--force`, `-f`, `--force-with-lease`, `+<ref>`; `git reset --hard` auf Remote-Refs; `git rebase`, `git filter-branch`, `git filter-repo`, `git commit --amend` auf gepushte Commits (vereinfachend: jedes `--amend` und jedes `rebase` = hoch); `git push --delete`, `git branch -D` |
+| Skripte aus dem Netz | Download und Ausführung in einem Befehl: `curl`/`wget`/`iwr`/`Invoke-WebRequest`/`irm`/`Invoke-RestMethod` zusammen mit `| sh`, `| bash`, `| iex`, `Invoke-Expression`, `powershell -c`, `-EncodedCommand` |
+| Secret-Dateien | Lesen oder Schreiben von `.env*`, `secrets*.yaml`, `*.pem`, `*.key`, `id_rsa*`, `id_ed25519*`, `.ssh\`, `credentials*`, `.git-credentials`, `%APPDATA%\Strata\`, `%LOCALAPPDATA%\Strata\launch\`, `.claude\settings*.json`, `.claude.json`; Befehle `cmdkey`, `Get-StoredCredential` |
+| System/Netz | `netsh`, `New-NetFirewallRule`, `Set-NetFirewall*`, `Disable-NetFirewall*`, `reg add/delete HKLM`, `Set-ItemProperty HKLM:`, `Set-ExecutionPolicy`, `sc `/`Set-Service`/`New-Service`, `schtasks /create`/`Register-ScheduledTask`, `winget`, `choco`, `msiexec`, `tailscale`, `runas`, `Start-Process -Verb RunAs`, `bcdedit`, `diskpart`, `format`, `shutdown`, `Restart-Computer`, `Stop-Computer`, `herdr server stop`, `herdr session stop/delete` |
+| Unklar | Werkzeug nicht in {`Bash`, `PowerShell`, `Read`, `Edit`, `Write`, `NotebookEdit`, `Glob`, `Grep`, `WebFetch`, `WebSearch`} und nicht `mcp__*`; oder `tool_input` nicht lesbar |
+| HA-Schreibzugriff | **F-4: hoch.** `mcp__HA__*`-Werkzeuge, die schreiben (`ha_config_set_*`, `ha_config_remove_*`, `ha_call_service`, `ha_restart`, `ha_manage_*`, `ha_remove_*`, `ha_set_*`, `ha_bulk_control`) |
+
+Die Liste liegt in der Bridge als Code **und** als Testfälle (≥ 1 Positiv- und 1 Negativfall je Zeile). Erweiterungen nur über den Vertrag.
+
+## 6. Prüfungen bei `herdr/cmd/approval`
+
+In dieser Reihenfolge; das erste Scheitern bestimmt den Grund in `cmd_result`:
+Schema (`cmd.schema.json`) → `ts` nicht älter als 300 s und nicht mehr als 60 s in der Zukunft → `request_id` bisher unbekannt (Speicher 24 h) → `approval_id` offen → `nonce` stimmt (Vergleich in konstanter Zeit) → nicht abgelaufen → Rate-Limit. **Erst dann** geht die Entscheidung an den Hook. Jede Freigabe wird genau einmal entschieden. Spätere Nachrichten mit derselben `approval_id` → `already_resolved`.
+
+Restrisiko (P8 aus Phase 3): Der interne HA-Benutzer kann trotz ACL auf `herdr/cmd/#` schreiben. Wer den HA-Host kontrolliert, kennt auch die Nonce (sie steht in `herdr/state/approvals`). Gegen einen kompromittierten HA-Host schützt diese Kette deshalb nicht (Briefing B4). Sie schützt gegen andere MQTT-Clients, Replay, Verspätung und Fehlbedienung.
+
+## 7. Grenzen
+
+- Höchstens **10 offene** Freigaben; weitere → `no_decision` + Hinweis „zu viele offene Freigaben“.
+- Höchstens **30 neue Freigaben pro Stunde** je Agent (B5, Freigabe-Müdigkeit).
+- Höchstens **1 Entscheidung pro Sekunde** (MQTT-Eingang).
+- `summary` ≤ 200 Zeichen: bei `Bash`/`PowerShell` der Befehl, sonst `Werkzeug: Pfad` bzw. `Werkzeug: erste Parameter`. Steuerzeichen entfernt. Fremdtext, nie interpretiert.
+
+## 8. Audit
+
+JSONL, eine Datei je Monat unter `logs/` des Repos (nicht versioniert) bzw. `%LOCALAPPDATA%\herdr-ha-bridge\audit\audit-JJJJ-MM.jsonl`. Je Zeile: `ts`, `event` (`approval_requested`, `high_risk`, `decision_received`, `decision_rejected`, `resolved`, `expired`, `cmd_received`, `cmd_rejected`, `cmd_executed`), `approval_id`/`request_id`, `agent_id`, `tool`, `summary`, `outcome`, `reason`. Keine Secrets, kein `tool_input` außer `summary`.
+
+## 9. Was dieser Vertrag nicht abdeckt
+
+- Agenten außerhalb von Herdr (`HERDR_ENV` fehlt) fragen weiter normal im Terminal.
+- Werkzeug-Aufrufe, die Claude Code ohne Rückfrage erlaubt (Allowlist, Auto-Modus), erreichen den Hook nie. Was sie tun, sieht nur der Leitstand (Phase 5) über die Pane.
+- Die Hochrisiko-Liste ist eine Liste: Was sie nicht kennt, gilt als normal, sofern das Werkzeug bekannt ist. Der Klartext im Push ist die zweite Sicherung.
+- Kompromittierter HA-Host (§6).

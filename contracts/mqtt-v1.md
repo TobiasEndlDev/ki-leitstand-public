@@ -1,6 +1,6 @@
 # MQTT-Vertrag v1 – herdr-ha-bridge ↔ Home Assistant
 
-Stand: 28.10.2026 · **v1.0.1** (Phase 3; v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
+Stand: 28.10.2026 · **v1.1** (Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
 
 Geprüft gegen: Herdr 0.9.4-preview.2026-10-14 (Protokoll 22, `contracts/herdr-api.schema.json`), Strata 0.2.7 (`contracts/strata-control.md`), HA Core 2026.10.4 mit Mosquitto 7.1.2.
 
@@ -308,4 +308,57 @@ Den Benutzernamen der HA-Integration und die bestehenden Rechte (Discovery ander
 | Version | Datum | Änderung | Wirkung |
 |---|---|---|---|
 | 1.0 | 28.10.2026 | erste Fassung, von Tobias freigegeben | – |
+| 1.1 | 28.10.2026 | §14: Freigaben, Kommandos, Jobs, Steuer-Entities, Status `ruht`, `mode`, `clock_skew_s`, ACL-Ergänzung, erweiterte Herdr-Allowlist | Bridge + HA: Phase 4 |
 | 1.0.1 | 28.10.2026 | §4.2/§5.5: periodischer Abgleich ohne `offline`; §5.5: `events_lost`-Signal und fehlendes Umbenennungs-Ereignis dokumentiert; §13 Auslegungen: (a) `value_template` ergibt bei `v` ≠ 1 oder fehlendem Feld `None` → HA `unknown`; (b) bei ID-Kollision behält der erste Agent `id_stable`, nur `~2`, `~3` … bekommen `false`; (c) Attribute von `sensor.agents_overview` = genau `agents`, `counts`, `truncated`, `ts` | Bridge: periodischen Abgleich anpassen. HA: keine Änderung nötig |
+
+---
+
+## 14. Erweiterung v1.1 (Phase 4)
+
+Freigegeben am 28.10.2026 (F-4 bis F-8). Kommandos: `contracts/cmd.schema.json`. Freigabe-Ablauf: `contracts/approval-v1.md`.
+
+### 14.1 Neue Topics
+
+| Topic | Richtung | retained | Inhalt |
+|---|---|---|---|
+| `herdr/state/approvals` | Bridge → HA | ja | `{"v":1,"ts":…,"count":n,"approvals":[{approval_id, nonce, id (Agent-ID), workspace, label, tool, summary, created_at, expires_at}]}` – nur offene, nicht-hochriskante Freigaben, höchstens 10 |
+| `herdr/event/approval_requested` | Bridge → HA | nein | ein Eintrag wie oben plus `risk: "normal"` **oder** ein Hinweis `risk: "high"` **ohne** `nonce` (nur Anzeige „Wartet am Terminal“) |
+| `herdr/event/approval_resolved` | Bridge → HA | nein | `{v, ts, approval_id, outcome: allowed\|denied\|expired\|cancelled}` – HA räumt damit den Push ab |
+| `herdr/cmd/<aktion>` | HA → Bridge | **nein** | Schema `cmd.schema.json`; `<aktion>` ∈ `approval`, `agent_stop`, `job_run`, `leitstand_ask`, `local_ai_mode`. Retained-Kommandos verwirft die Bridge (`schema`) |
+| `herdr/cmd_result/<request_id>` | Bridge → HA | nein | `$defs.cmd_result` in `cmd.schema.json` |
+| `herdr/state/jobs` | Bridge → HA | ja | `{"v":1,"jobs":[{id, title, risk, available, reason}]}` – `available: false` mit `reason: job_precondition`, solange `requires` nicht erfüllt ist |
+
+### 14.2 Änderungen an bestehenden Nutzlasten
+
+- `herdr/state/local_ai`: neues Feld **`mode`** (`aus` \| `bereit` \| `null`). Neuer Status **`ruht`**: `/health` erreichbar, `running[].state = ready`, aber `loaded = false` (Strata hat das Modell im Leerlauf entladen, die erste Anfrage lädt neu, gemessen ~23 s). `lädt` bleibt für „Start läuft“ (`running[].state` ≠ `ready`).
+- `herdr/bridge/info`: neues Feld **`clock_skew_s`** = Bridge-Uhr minus Zeitstempel der letzten HA-Kommandos bzw. von `homeassistant/status`, gerundet. Ist der Betrag > 30 s, schreibt die Bridge eine Warnung ins Log und HA zeigt einen Hinweis (Phase-3-Befund PC-Uhr).
+
+### 14.3 Neue Entities (Discovery)
+
+| Entity-ID | Komponente | Anzeige | Funktion |
+|---|---|---|---|
+| `sensor.agents_pending_approvals` | sensor | Offene Freigaben | Zustand = `count`, Attribute = `approvals` (Recorder-Ausschluss) |
+| `select.agents_target` | select | Agent wählen | Optionen = aktuelle Agent-IDs; nur UI-Auswahl: `command_topic: herdr/ui/agents_target`, `optimistic: true`, `retain: false` – kein Kommando |
+| `button.agents_stop` | button | Agent stoppen | `command_topic: herdr/cmd/agent_stop`, `command_template` baut das JSON aus `select.agents_target`, `utcnow()` und einer ID aus Zeitstempel |
+| `select.agents_job` | select | Auftrag wählen | Optionen = `title` aus `herdr/state/jobs`; nur UI-Auswahl wie oben (`herdr/ui/agents_job`) |
+| `button.agents_job_run` | button | Auftrag starten | `command_topic: herdr/cmd/job_run`; Dashboard zeigt vorher einen Bestätigungsdialog (`risk: low`) |
+| `select.local_ai_mode` | select | Lokale KI – Modus | Optionen `Aus`/`Bereit`; `command_topic: herdr/cmd/local_ai_mode` mit `command_template`; Zustand aus `herdr/state/local_ai` → `mode` |
+
+Alle neuen Entities: Verfügbarkeit wie die Agenten-Entities (Bridge + Herdr), bei `select.local_ai_mode` nur Bridge. **Nie an Assist exponieren** (§9 Briefing). Die Bridge veröffentlicht die Discovery neu, wenn sich Agenten- oder Job-Optionen ändern. Ein Select, dessen gewählte Option verschwindet, sendet nichts. Der Button schickt dann eine ID, die die Bridge mit `unknown_target` ablehnt.
+
+### 14.4 ACL-Ergänzung (Vorlage für Tobias)
+
+```
+user herdr_bridge
+topic read herdr/cmd/#
+# (Rest wie Phase 3)
+
+user homeassistant
+topic write herdr/cmd/#
+topic write herdr/ui/#
+```
+Restrisiko unverändert: Der interne Benutzer `homeassistant` ist Superuser (P8).
+
+### 14.5 Herdr-Methoden der Bridge ab Phase 4 (Allowlist im Code, erweitert)
+
+Zusätzlich zu den sieben lesenden Methoden: `agent.send_keys` (nur Taste `esc`, nur für `agent_stop`), `agent.prompt` (nur Prompt-Text aus `jobs.yaml`), `pane.split` (nur im `target`-Workspace eines Jobs, `--no-focus`), `agent.start` (nur `kind` aus `jobs.yaml`, mit `agent_name`). Alles andere wirft weiterhin. `workspace.create`, `pane.close`, `agent.rename`, `pane.send_text` u. a. bleiben verboten.

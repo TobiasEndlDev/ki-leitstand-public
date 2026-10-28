@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ki-leitstand.invalid/contracts/cmd.schema.json",
+  "title": "herdr-ha-bridge Kommandos (HA -> Bridge), Vertrag v1",
+  "description": "v1.0 (Phase 4, freigegeben 28.10.2026). Topic: herdr/cmd/<action>. Das Feld action muss zum Topic passen. Allowlist: genau die fünf Aktionen unten; alles andere lehnt die Bridge ab (unknown_action) und schreibt es ins Audit. leitstand_ask ist ab Phase 4 im Schema, wird aber bis Phase 5 mit not_enabled abgelehnt.",
+  "type": "object",
+  "required": ["v", "action", "request_id", "ts"],
+  "properties": {
+    "v": { "const": 1 },
+    "action": { "enum": ["approval", "agent_stop", "job_run", "leitstand_ask", "local_ai_mode"] },
+    "request_id": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{8,64}$",
+      "description": "Eindeutig je Kommando (HA: context.id der auslösenden Automation/des Skripts bzw. Zeitstempel-ID der Discovery-Taste). Die Bridge merkt sich request_ids 24 h; Wiederholung -> duplicate_request."
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "maxLength": 40,
+      "description": "Erzeugungszeit in HA (ISO 8601 mit Zeitzone). Gültig: nicht älter als 300 s, nicht mehr als 60 s in der Zukunft (Uhr der Bridge)."
+    }
+  },
+  "oneOf": [
+    {
+      "properties": {
+        "action": { "const": "approval" },
+        "approval_id": { "type": "string", "format": "uuid" },
+        "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22,64}$" },
+        "decision": { "enum": ["allow", "deny"] }
+      },
+      "required": ["approval_id", "nonce", "decision"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "agent_stop" },
+        "target": {
+          "type": "string",
+          "maxLength": 80,
+          "pattern": "^[a-z0-9-]{1,32}/[a-z0-9-]{1,32}(~[0-9]{1,3})?$",
+          "description": "Stabile Agent-ID aus herdr/state/agents. Wirkung: genau eine Esc-Taste an diesen Agenten (D11)."
+        }
+      },
+      "required": ["target"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "job_run" },
+        "job_id": { "type": "string", "pattern": "^[a-z][a-z0-9_]{0,39}$", "description": "id aus jobs.yaml" },
+        "params": {
+          "type": "object",
+          "maxProperties": 5,
+          "additionalProperties": { "type": "string", "maxLength": 200 },
+          "description": "Nur Parameter, die der Job in jobs.yaml deklariert; sonst unknown_param. In v1 deklariert kein Job Parameter."
+        }
+      },
+      "required": ["job_id"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "leitstand_ask" },
+        "question": { "type": "string", "minLength": 1, "maxLength": 500 }
+      },
+      "required": ["question"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "local_ai_mode" },
+        "mode": { "enum": ["aus", "bereit"] }
+      },
+      "required": ["mode"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    }
+  ],
+  "$defs": {
+    "cmd_result": {
+      "title": "Antwort Bridge -> HA auf herdr/cmd_result/<request_id> (nicht retained)",
+      "type": "object",
+      "required": ["v", "request_id", "ts", "action", "result"],
+      "properties": {
+        "v": { "const": 1 },
+        "request_id": { "type": "string", "maxLength": 64 },
+        "ts": { "type": "string", "format": "date-time" },
+        "action": { "type": "string", "maxLength": 32 },
+        "result": { "enum": ["ok", "rejected", "error"] },
+        "reason": {
+          "enum": [
+            "bad_json", "schema", "topic_mismatch", "unknown_action", "stale_ts", "future_ts",
+            "duplicate_request", "unknown_approval", "nonce_mismatch", "expired", "already_resolved",
+            "unknown_target", "target_not_running", "unknown_job", "unknown_param", "job_precondition",
+            "rate_limited", "not_enabled", "herdr_unavailable", "strata_cli_failed", "internal"
+          ]
+        },
+        "detail": { "type": "string", "maxLength": 200, "description": "kurzer Klartext für Logbuch/Dashboard, keine Secrets, kein Fremdtext" }
+      },
+      "additionalProperties": false
+    }
+  }
+}
