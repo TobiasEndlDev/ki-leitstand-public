@@ -1,6 +1,6 @@
 # Freigabe-Vertrag v1 – Hook `herdr-approve` ↔ Bridge ↔ HA
 
-Stand: 28.10.2026 · **v1.0.1** (§10 Nachtrag Koordinator) · v1.0 (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
+Stand: 28.10.2026 · **v1.1** (§11, Review Phase 4) · v1.0.1 (§10 Nachtrag Koordinator) · v1.0 (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
 
 Grundlage: Briefing D9, D10, §8 (Grundsätze 2–3), Phase 4 Punkt 4, Anhang A. Hook-Format geprüft gegen die Claude-Code-Doku (Hooks, Ereignis `PermissionRequest`, Stand 28.10.2026). Claude Code 2.1.292 installiert. **Der Bridge-Entwickler prüft das Ausgabeformat zusätzlich live** mit einem Test-Agenten in einer eigenen Herdr-Test-Session.
 
@@ -111,3 +111,45 @@ JSONL, eine Datei je Monat unter `logs/` des Repos (nicht versioniert) bzw. `%LO
 6. **`clock_skew_s` (Q-6):** nur aus `ts` schema-gültiger Kommandos, sonst `null`.
 7. **Herdr-Session (Q-7):** Der Hook sendet zusätzlich `herdr_socket_path` (aus `HERDR_SOCKET_PATH`). Passt er nicht zum Socket der Bridge → `no_decision`.
 8. **Neustart (Q-8):** Bereits gesehene `request_id`s speichert die Bridge 24 h in einer Datei unter `%LOCALAPPDATA%\herdr-ha-bridge\state\`. Offene Freigaben gehen beim Neustart verloren: Der Hook endet ohne Entscheidung. Das ist sicher und gewollt.
+
+---
+
+## 11. Änderung v1.1 (Review Phase 4, `review/phase4.md`; freigegeben von Tobias am 28.10.2026)
+
+### 11.1 Nonce nur noch im Push (H-1)
+
+- Die `nonce` steht **nicht mehr** in `herdr/state/approvals` und nicht mehr im Attribut von `sensor.agents_pending_approvals`. Sie steht nur im nicht-retained Ereignis `herdr/event/approval_requested` (`risk: normal`).
+- HA schreibt sie in die Aktions-IDs des Pushs: `HERDR_ALLOW_<approval_id>_<nonce>` bzw. `HERDR_DENY_<approval_id>_<nonce>`. Die Aktions-Automation nimmt beides aus der Aktions-ID. HA speichert die Nonce nirgends (kein Helfer, kein Sensor). Automationen, die die Nonce berühren, laufen mit `trace: stored_traces: 1`.
+- **Entscheiden geht nur noch über den Push.** Im Dashboard steht die Liste offener Freigaben ohne Entscheidungsknöpfe.
+- Restrisiko (bewusst akzeptiert): Wer HA-Admin ist oder ha-mcp nutzt, sieht Automation-Traces und kann Steuer-Kommandos ohne Nonce senden (`agent_stop`, `job_run`, `local_ai_mode`; R-1). Gegenmaßnahme: Ask-Regel für `mcp__HA__ha_call_service` und `mcp__HA__ha_bulk_control` in Tobias' globalen Claude-Code-Einstellungen. Damit fragt jeder Agent dafür am Terminal, auch im Auto-Modus. Offen als Härtung: ha-mcp mit eigenem Benutzer ohne Admin-Rechte.
+- §6 Restrisiko neu gefasst: Nicht nur ein kompromittierter HA-Host, sondern **jeder HA-API-Zugang** kann Steuer-Kommandos ohne Nonce senden. Freigaben erfordern die Nonce aus dem Push.
+
+### 11.2 „Was das Handy nicht ganz zeigt, ist nicht vom Handy freigebbar“ (H-2)
+
+Zusätzlich zu §5 gilt als **hoch** (Hook und Bridge):
+
+| Regel | Beispiel |
+|---|---|
+| Shell-Befehl (bereinigt) länger als 150 Zeichen | langer `npm …`-Befehl mit angehängtem Löschbefehl |
+| mehrzeilig oder mehrere Segmente (`;`, `&&`, `\|\|`, `\|`, `&` als Trenner, Zeilenumbruch) | `curl -o a.sh … && bash a.sh` |
+| Escape- oder Fortsetzungszeichen im Befehlswort (PowerShell-Backtick, cmd-`^`) | ``Re`move-Item`` |
+| Befehlswort aus Variable, Ausdruck oder .NET-Aufruf (`$x`, `& (…)`, `[…]::`, `Invoke-Expression`, `[scriptblock]::Create`) | `& ('Remove'+'-Item')` |
+| Interpreter mit Inline-Code (`python -c`, `node -e`, `perl -e`, `ruby -e`, `php -r`, `powershell -c/-Command` mit mehr als einem Wort) | `python -c "…rmtree…"` |
+| `git -c …`, `git --config-env`, Git-Aliasse in der Kommandozeile; lange Git-Optionen werden per **eindeutigem Präfix** erkannt (ab 3 Zeichen) | `git push --mirr`, `git commit --amen` |
+| **jedes** `git push` und `git remote` (N-3, Guardrail 13: Push nur durch den Koordinator nach Freigabe) | `git push origin main` |
+| Download-Befehl (`curl`, `wget`, `iwr`, `irm`, `Invoke-WebRequest`, `Invoke-RestMethod`, `Start-BitsTransfer`, `certutil -urlcache`, `bitsadmin`) mit Ausgabe in eine Datei | `iwr … -OutFile a.ps1` |
+| zusätzliche System-/Löschbefehle: `Remove-NetFirewallRule`, `New-ItemProperty HKLM:`, `robocopy … /MIR`, `[IO.Directory]::Delete`, `[IO.File]::Delete` | – |
+| `herdr` außer den lesenden Unterbefehlen (`list`, `get`, `read`, `snapshot`, `schema`, `status`, `--help`) | `herdr pane close …` |
+
+Pfade werden vor dem Vergleich normalisiert: `Path.GetFullPath`, Endpunkte und Leerzeichen am Ende entfernt, `:`-Datenströme (`::$DATA`) abgeschnitten. Jede Pfadkomponente mit 8.3-Muster (`~\d`) → hoch.
+
+**Werkzeuge:**
+
+- `Write`/`Edit`/`NotebookEdit` auf Sicherheitsdateien → hoch: `jobs.yaml`, `.githooks/*`, `.gitleaks.toml`, `.gitleaksignore`, `.mcp.json`, `.claude/**`, PowerShell-Profile, `%APPDATA%\herdr-ha-bridge\**`, `%LOCALAPPDATA%\herdr-ha-bridge\**`, zusätzlich zu den Secret-Pfaden aus §5.
+- **MCP-Werkzeuge:** Für Werkzeuge der Form `ha_*` gilt die Regel unabhängig vom Servernamen. Normal sind nur `ha_get_*`, `ha_search`, `ha_list_*`, `ha_eval_template`, alles andere ist hoch. Andere MCP-Server: Normal sind nur Werkzeuge, deren Name mit `get`, `list`, `search`, `read` oder `query` beginnt (nach dem letzten `__`), alles andere ist hoch.
+
+**Anzeige:** Ist `summary` gekürzt, endet es mit „…“ (Bridge). Durch die 150-Zeichen-Regel sind Shell-Befehle im Push immer vollständig.
+
+### 11.3 Registrierung (N-2)
+
+`register-approve-hook.ps1` erkennt den eigenen Eintrag am **genauen** Befehl (Pfad), nicht per Teilstring, und **bricht ab**, wenn es weitere `PermissionRequest`-Hooks gibt (statt nur zu warnen). Vor der Registrierung prüft der Koordinator die `settings*.json` der Workspaces auf fremde `PermissionRequest`-Hooks.

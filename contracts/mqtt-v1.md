@@ -1,6 +1,6 @@
 # MQTT-Vertrag v1 – herdr-ha-bridge ↔ Home Assistant
 
-Stand: 28.10.2026 · **v1.1.1** (Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
+Stand: 28.10.2026 · **v1.2** (§14.7 Review; Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
 
 Geprüft gegen: Herdr 0.9.4-preview.2026-10-14 (Protokoll 22, `contracts/herdr-api.schema.json`), Strata 0.2.7 (`contracts/strata-control.md`), HA Core 2026.10.4 mit Mosquitto 7.1.2.
 
@@ -308,6 +308,7 @@ Den Benutzernamen der HA-Integration und die bestehenden Rechte (Discovery ander
 | Version | Datum | Änderung | Wirkung |
 |---|---|---|---|
 | 1.0 | 28.10.2026 | erste Fassung, von Tobias freigegeben | – |
+| 1.2 | 28.10.2026 | §14.7: Nonce nur im Ereignis, Job-Katalog außerhalb des Repos mit festen Listen, Freigabe-Zeile keine Grenze, pane_id im Ereignis | Bridge + HA |
 | 1.1.1 | 28.10.2026 | §14.6: Hochrisiko-Hinweis mit approval_id + Auflösung, resolved mit Agent/Werkzeug, Attribute für Jobs und Bridge-Info, ts-Format, `ruht` in options | Bridge + HA |
 | 1.1 | 28.10.2026 | §14: Freigaben, Kommandos, Jobs, Steuer-Entities, Status `ruht`, `mode`, `clock_skew_s`, ACL-Ergänzung, erweiterte Herdr-Allowlist | Bridge + HA: Phase 4 |
 | 1.0.1 | 28.10.2026 | §4.2/§5.5: periodischer Abgleich ohne `offline`; §5.5: `events_lost`-Signal und fehlendes Umbenennungs-Ereignis dokumentiert; §13 Auslegungen: (a) `value_template` ergibt bei `v` ≠ 1 oder fehlendem Feld `None` → HA `unknown`; (b) bei ID-Kollision behält der erste Agent `id_stable`, nur `~2`, `~3` … bekommen `false`; (c) Attribute von `sensor.agents_overview` = genau `agents`, `counts`, `truncated`, `ts` | Bridge: periodischen Abgleich anpassen. HA: keine Änderung nötig |
@@ -371,3 +372,10 @@ Zusätzlich zu den sieben lesenden Methoden: `agent.read` (nur `source: visible`
 3. **Attribute statt eigener Sensoren:** `select.agents_job` erhält `json_attributes_topic: herdr/state/jobs` (Attribut `jobs` mit `id`, `title`, `risk`, `available`, `reason`). `binary_sensor.agent_bridge_online` erhält `json_attributes_topic: herdr/bridge/info` (u. a. `clock_skew_s`, `last_resync_reason`, Versionen). Beide ohne Wirkung auf den Zustand.
 4. **`ts` von HA:** Die Bridge akzeptiert jedes ISO-8601-Datum mit Zeitzone bis 40 Zeichen, z. B. `2026-10-28T17:16:20.089541+00:00` (Mikrosekunden, `+00:00`).
 5. **`ruht`** gehört in `options` von `sensor.local_ai_status` (`device_class: enum`), sonst verwirft HA den Zustand.
+
+### 14.7 Änderung v1.2 (Review Phase 4, freigegeben 28.10.2026)
+
+1. `herdr/state/approvals` und damit `sensor.agents_pending_approvals` enthalten **keine `nonce`** mehr (approval-v1 §11.1). Die `nonce` steht nur in `herdr/event/approval_requested`.
+2. **Job-Katalog** (M-2): Die Bridge liest `jobs.yaml` aus `%APPDATA%\herdr-ha-bridge\jobs.yaml` (außerhalb jedes Agenten-Arbeitsordners). Tobias bzw. der Koordinator kopiert ihn nach Durchsicht aus dem Repo. `kind` nur `claude`; `permission_mode` nur `auto`, `default` oder `plan`. Alles andere wird beim Laden abgelehnt (Job nicht verfügbar, Log-Warnung). Die Datei wird nicht mehr automatisch neu geladen; Änderungen wirken nach einem Neustart der Bridge.
+3. Die Freigabe-Zeile (`requires`/`marker`) bleibt als Schutz gegen versehentliches Starten. Sie ist **keine Sicherheitsgrenze**: Ein Agent kann sie selbst schreiben. Die Sicherheitsgrenze ist Tobias' Tippen auf „Auftrag starten“ mit Bestätigungsdialog (zusammen mit der Ask-Regel aus approval-v1 §11.1).
+4. N-1: Die Bridge prüft beim `pane.split` zusätzlich, dass `workspace_id` zum Workspace gehört, den sie für diesen Job aufgelöst hat. N-4: `approval_requested` enthält zusätzlich `pane_id` (Herdr-Pane-ID); HA zeigt sie klein im Push.
