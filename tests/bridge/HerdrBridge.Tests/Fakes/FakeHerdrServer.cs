@@ -254,6 +254,11 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
                     keepOpen = true;
                     return;
 
+                case "agent.send_keys" or "agent.prompt" or "pane.split" or "agent.start":
+                    Calls.Enqueue((method, parameters.GetRawText()));
+                    response = HandleMutation(id, method, parameters);
+                    break;
+
                 default:
                     response = Error(id, "invalid_request", $"unknown variant `{method}`");
                     break;
@@ -274,6 +279,66 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
             if (!keepOpen)
             {
                 await pipe.DisposeAsync();
+            }
+        }
+    }
+
+    /// <summary>Schreibende Aufrufe mit Parametern (Phase 4).</summary>
+    public ConcurrentQueue<(string Method, string Params)> Calls { get; } = new();
+
+    /// <summary>Status, den ein per agent.start gestarteter Agent bekommt.</summary>
+    public string StartedAgentStatus { get; set; } = "idle";
+
+    private int _nextPane = 50;
+
+    private string HandleMutation(string id, string method, JsonElement p)
+    {
+        lock (_snapshotLock)
+        {
+            switch (method)
+            {
+                case "agent.send_keys":
+                {
+                    var target = p.GetProperty("target").GetString()!;
+                    return Find("agents", target) is null
+                        ? Error(id, "agent_not_found", $"agent target {target} not found")
+                        : "{\"id\":\"" + id + "\",\"result\":{\"type\":\"ok\"}}";
+                }
+
+                case "pane.split":
+                {
+                    var ws = p.GetProperty("workspace_id").GetString()!;
+                    var paneId = ws + ":p" + Interlocked.Increment(ref _nextPane);
+                    var pane = new JsonObject
+                    {
+                        ["pane_id"] = paneId, ["workspace_id"] = ws, ["tab_id"] = ws + ":t1", ["agent_status"] = "unknown",
+                        ["cwd"] = p.GetProperty("cwd").GetString(),
+                    };
+                    _snapshot["panes"]!.AsArray().Add(pane);
+                    return "{\"id\":\"" + id + "\",\"result\":{\"type\":\"pane_info\",\"pane\":" + pane.ToJsonString() + "}}";
+                }
+
+                case "agent.start":
+                {
+                    var paneId = p.GetProperty("pane_id").GetString()!;
+                    var agent = new JsonObject
+                    {
+                        ["pane_id"] = paneId, ["workspace_id"] = paneId.Split(':')[0], ["tab_id"] = paneId.Split(':')[0] + ":t1",
+                        ["name"] = p.GetProperty("name").GetString(), ["agent"] = p.GetProperty("kind").GetString(),
+                        ["agent_status"] = StartedAgentStatus,
+                    };
+                    _snapshot["agents"]!.AsArray().Add(agent);
+                    return "{\"id\":\"" + id + "\",\"result\":{\"type\":\"agent_started\",\"agent\":" + agent.ToJsonString() + ",\"argv\":[]}}";
+                }
+
+                default: // agent.prompt
+                {
+                    var target = p.GetProperty("target").GetString()!;
+                    var agent = Find("agents", target);
+                    return agent is null
+                        ? Error(id, "agent_not_found", "no agent")
+                        : "{\"id\":\"" + id + "\",\"result\":{\"type\":\"agent_prompted\",\"agent\":" + agent + "}}";
+                }
             }
         }
     }

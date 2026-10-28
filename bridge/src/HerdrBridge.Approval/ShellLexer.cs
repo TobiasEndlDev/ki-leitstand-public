@@ -91,6 +91,17 @@ public static class ShellLexer
                     continue;
                 }
 
+                case '{' when i > 0 && command[i - 1] == '@':
+                {
+                    // Git-Refs wie @{u}, @{upstream}: ein Wort, kein Block.
+                    var end = command.IndexOf('}', i);
+                    end = end < 0 ? command.Length - 1 : end;
+                    word.Append(command, i, end - i + 1);
+                    inWord = true;
+                    i = end + 1;
+                    continue;
+                }
+
                 case '$' when i + 1 < command.Length && command[i + 1] == '(':
                     EndSegment();
                     i += 2;
