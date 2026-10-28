@@ -1,6 +1,6 @@
 # MQTT-Vertrag v1 – herdr-ha-bridge ↔ Home Assistant
 
-Stand: 28.10.2026 · **v1.0** (Phase 3, freigegeben von Tobias am 28.10.2026) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
+Stand: 28.10.2026 · **v1.0.1** (Phase 3; v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
 
 Geprüft gegen: Herdr 0.9.4-preview.2026-10-14 (Protokoll 22, `contracts/herdr-api.schema.json`), Strata 0.2.7 (`contracts/strata-control.md`), HA Core 2026.10.4 mit Mosquitto 7.1.2.
 
@@ -70,7 +70,7 @@ Agenten-Entities verwenden beide Topics mit `availability_mode: all`. HA zeigt �
 
 ### 4.2 Wann `herdr/bridge/herdr = online`
 
-Erst wenn (1) der Socket verbunden ist, (2) `protocol` im Snapshot = 22 ist, (3) `events.subscribe` aktiv ist und (4) danach ein vollständiger `session.snapshot`-Abgleich durchlief. Während jedes Neuabgleichs (§5.5) steht es auf `offline`.
+Erst wenn (1) der Socket verbunden ist, (2) `protocol` im Snapshot = 22 ist, (3) `events.subscribe` aktiv ist und (4) danach ein vollständiger `session.snapshot`-Abgleich durchlief. Während eines Neuabgleichs (§5.5) steht es auf `offline` – **außer** beim periodischen Abgleich (`periodic`), siehe §5.5.
 
 ### 4.3 `herdr/bridge/info` (nur Diagnose, keine Steuerlogik in HA)
 
@@ -163,9 +163,13 @@ Beispiele: `Haushaltsbuch` → `haushaltsbuch` · `ki-leitstand-bau` → `ki-lei
 
 Vollständiger Abgleich per `session.snapshot` bei: Start · Wiederverbindung zum Socket · Verlust von Ereignissen · Herdr-Server-Neustart · Protokollwechsel · zusätzlich alle 10 min (Sicherheitsnetz, `periodic`).
 
-**Verlust von Ereignissen:** Das Briefing nennt den Fehler `events_lost`. Im Schema von Protokoll 22 ist er **nicht** benannt (Fehlercodes sind freie Strings). Der Bridge-Entwickler ermittelt das tatsächliche Signal; bis dahin gilt: jeder Fehler und jedes Ende des Abonnements → neu abonnieren + Snapshot. Lieber zu oft abgleichen als einen Zustand verpassen.
+**Verlust von Ereignissen:** Im Schema von Protokoll 22 nicht benannt, in Phase 3 in einer Test-Session ermittelt: Liest ein Abonnent zu langsam, sendet Herdr auf dem Abo-Stream `{"id":<abo-id>,"error":{"code":"events_lost",…}}` und schließt die Verbindung. Zusätzlich gilt weiter: jeder andere Fehler und jedes Ende des Abonnements → neu abonnieren + Snapshot. Lieber zu oft abgleichen als einen Zustand verpassen.
+
+**Umbenennungen:** `pane rename` erzeugt in Protokoll 22 kein Ereignis. Eine neue ID nach Umbenennung erscheint erst beim nächsten Abgleich (spätestens nach 10 min).
 
 Ablauf: `herdr/bridge/herdr = offline` → neu abonnieren → Snapshot → Zustand ersetzen (nicht zusammenführen) → `herdr/state/agents` → `herdr/bridge/herdr = online`.
+
+**Periodischer Abgleich (`periodic`):** Das Abonnement läuft weiter; Snapshot holen, Zustand ersetzen, `herdr/state/agents` veröffentlichen. `herdr/bridge/herdr` bleibt dabei `online` (kein kurzes „unverifiziert“ in HA). Scheitert der Snapshot, gilt der Ablauf oben.
 
 ---
 
@@ -296,3 +300,12 @@ Den Benutzernamen der HA-Integration und die bestehenden Rechte (Discovery ander
 | F-1 | Agenten-IDs: Sollen Panes künftig benannt werden? | **Ja**: Der Koordinator benennt die Team-Panes beim Start (`bridge`, `ha`, `review`). Für deine eigenen Workspaces genügt `herdr pane rename` einmalig; sonst Rückfall mit `id_stable: false` |
 | F-2 | Sollen alle Workspaces erscheinen, auch `ki-setup` und `ki-leitstand-bau`? | **Ja**, alle. Ausschlüsse später per `bridge.yaml` möglich |
 | F-3 | MQTT über Tailscale auf Port 1883 ohne TLS? | **Ja**, Tailscale verschlüsselt. TLS (8883) wäre mehr Aufwand ohne Sicherheitsgewinn auf diesem Weg |
+
+---
+
+## 13. Änderungen
+
+| Version | Datum | Änderung | Wirkung |
+|---|---|---|---|
+| 1.0 | 28.10.2026 | erste Fassung, von Tobias freigegeben | – |
+| 1.0.1 | 28.10.2026 | §4.2/§5.5: periodischer Abgleich ohne `offline`; §5.5: `events_lost`-Signal und fehlendes Umbenennungs-Ereignis dokumentiert; §13 Auslegungen: (a) `value_template` ergibt bei `v` ≠ 1 oder fehlendem Feld `None` → HA `unknown`; (b) bei ID-Kollision behält der erste Agent `id_stable`, nur `~2`, `~3` … bekommen `false`; (c) Attribute von `sensor.agents_overview` = genau `agents`, `counts`, `truncated`, `ts` | Bridge: periodischen Abgleich anpassen. HA: keine Änderung nötig |

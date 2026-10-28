@@ -22,6 +22,7 @@ Rückfall-Preset (nicht für den Betrieb): `IQ3_S 32K` (Modell `qwen3.8-flash-ne
 
 Hinweise:
 
+- `strata launch --status --output json` gibt nach der JSON-Zeile noch eine Textzeile aus (beobachtet Phase 3). Nur die erste Zeile, die mit `{` beginnt, als JSON lesen.
 - Ausgaben von `strata launch` enthalten den **Anfang des Keys** (`API key <10 Zeichen>••••`) und die Tailscale-Adresse. Die Bridge loggt diese Ausgaben **nicht** bzw. nur gefiltert.
 - Nach Key-Wechsel einmal mit `--api-key-env STRATA_API_KEY --save-preset "IQ2_XS 64K" --restart` starten (die Umgebungsvariable vorher aus der Benutzerumgebung in den Prozess übernehmen), sonst bleibt der alte Key im Preset.
 - `strata` liegt als `strata.cmd` im User-PATH (`%LOCALAPPDATA%\Strata\terminal\current\bin`). Die Bridge ruft es über den vollen Pfad auf.
