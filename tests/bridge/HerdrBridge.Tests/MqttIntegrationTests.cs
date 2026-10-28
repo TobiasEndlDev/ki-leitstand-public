@@ -119,14 +119,14 @@ public class MqttIntegrationTests : IAsyncLifetime
 
         var topics = Bridge().Select(p => p.Topic).ToList();
         var discoveryIdx = topics.Select((t, i) => (t, i)).Where(x => x.t.StartsWith("homeassistant/", StringComparison.Ordinal)).Select(x => x.i).ToList();
-        Assert.Equal(6, discoveryIdx.Count);
+        Assert.Equal(12, discoveryIdx.Count); // v1.1: 6 Anzeige- + 6 Steuer-Entities
         var herdrIdx = topics.IndexOf(Topics.HerdrLink);
         var localAiIdx = topics.IndexOf(Topics.StateLocalAi);
         var agentsIdx = topics.IndexOf(Topics.StateAgents);
         var onlineIdx = topics.IndexOf(Topics.Availability);
         Assert.True(discoveryIdx.Max() < herdrIdx, "Discovery vor herdr/bridge/herdr");
         Assert.True(herdrIdx < localAiIdx && localAiIdx < agentsIdx && agentsIdx < onlineIdx, "herdr → local_ai → agents → online");
-        Assert.Equal(onlineIdx, topics.Count - 1);
+        Assert.True(onlineIdx == topics.Count - 1, string.Join(", ", topics));
 
         Assert.All(Bridge(), p => Assert.Equal(1, p.Qos));
         Assert.All(Bridge(), p => Assert.True(p.Retain, p.Topic));
@@ -151,7 +151,7 @@ public class MqttIntegrationTests : IAsyncLifetime
 
         await WaitUntil(() => Bridge().Skip(before).Count(p => p.Topic == Topics.Availability) >= 1);
         var again = Bridge().Skip(before).Select(p => p.Topic).ToList();
-        Assert.Equal(6, again.Count(t => t.StartsWith("homeassistant/", StringComparison.Ordinal)));
+        Assert.Equal(12, again.Count(t => t.StartsWith("homeassistant/", StringComparison.Ordinal)));
         Assert.Contains(Topics.StateAgents, again);
         Assert.Contains(Topics.StateLocalAi, again);
         Assert.Contains(Topics.HerdrLink, again);

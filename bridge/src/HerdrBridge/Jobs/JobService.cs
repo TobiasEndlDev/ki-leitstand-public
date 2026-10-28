@@ -1,0 +1,338 @@
+using HerdrBridge.Agents;
+using HerdrBridge.Commands;
+using HerdrBridge.Core;
+using HerdrBridge.Herdr;
+using HerdrBridge.Mqtt;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+
+namespace HerdrBridge.Jobs;
+
+/// <summary>Quelle für jobs.yaml (Datei; in Tests ersetzbar).</summary>
+public interface IJobSource
+{
+    /// <summary>Aktueller Katalog (bei Dateiänderung neu gelesen; bei Fehlern der letzte gültige).</summary>
+    IReadOnlyList<JobDefinition> Current();
+}
+
+public sealed class FileJobSource(string path, ILogger<FileJobSource> logger) : IJobSource
+{
+    private readonly Lock _gate = new();
+    private DateTime _stamp = DateTime.MinValue;
+    private IReadOnlyList<JobDefinition> _jobs = [];
+
+    public IReadOnlyList<JobDefinition> Current()
+    {
+        lock (_gate)
+        {
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    if (_stamp != DateTime.MinValue || _jobs.Count > 0)
+                    {
+                        logger.LogWarning("jobs.yaml nicht gefunden: {Path} – keine Aufträge", path);
+                    }
+
+                    _stamp = DateTime.MinValue;
+                    _jobs = [];
+                    return _jobs;
+                }
+
+                var stamp = File.GetLastWriteTimeUtc(path);
+                if (stamp == _stamp)
+                {
+                    return _jobs;
+                }
+
+                _stamp = stamp;
+                var result = JobCatalog.Parse(File.ReadAllText(path));
+                foreach (var error in result.Errors)
+                {
+                    logger.LogError("jobs.yaml: {Error}", error);
+                }
+
+                _jobs = result.Jobs;
+                logger.LogInformation("jobs.yaml geladen: {Count} Aufträge", _jobs.Count);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or YamlDotNet.Core.YamlException)
+            {
+                logger.LogError("jobs.yaml nicht lesbar ({Error}) – letzter gültiger Stand bleibt", ex.GetType().Name);
+            }
+
+            return _jobs;
+        }
+    }
+}
+
+/// <summary>
+/// Aktion <c>job_run</c> und Zustand <c>herdr/state/jobs</c> (mqtt-v1 §14.1, jobs.yaml v1).
+/// Prüft deterministisch: Workspace existiert, Arbeitsordner existiert, <c>requires</c> erfüllt, Agent läuft (nicht).
+/// Ablauf new_agent: pane.split (ohne Fokus, cwd = workdir) → agent.start → warten auf idle → agent.prompt (unverändert).
+/// </summary>
+public sealed class JobService(
+    IJobSource source,
+    HerdrClient client,
+    BridgeHub hub,
+    TimeProvider time,
+    ILogger<JobService> logger) : BackgroundService
+{
+    public static readonly TimeSpan StateInterval = TimeSpan.FromSeconds(30);
+    public static readonly TimeSpan StartReadiness = TimeSpan.FromSeconds(60);
+    public static readonly TimeSpan IdleTimeout = TimeSpan.FromSeconds(60);
+    private const int MaxRequiresBytes = 1024 * 1024;
+
+    private int _running;
+
+    /// <summary>Wartezeit zwischen Statusabfragen beim Warten auf idle (Tests verkürzen sie).</summary>
+    public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
+
+    public IReadOnlyList<JobDefinition> Jobs => source.Current();
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        while (!stoppingToken.IsCancellationRequested)
+        {
+            try
+            {
+                await PublishStateAsync(stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning("Auftragsstatus nicht ermittelt: {Error}", ex.GetType().Name);
+            }
+
+            try
+            {
+                await Task.Delay(StateInterval, time, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                break;
+            }
+        }
+    }
+
+    /// <summary>Katalog laden, Allowlist setzen, <c>herdr/state/jobs</c> und Discovery-Optionen veröffentlichen.</summary>
+    public async Task PublishStateAsync(CancellationToken ct)
+    {
+        var jobs = source.Current();
+        client.Policy = JobCatalog.BuildPolicy(jobs);
+        SessionSnapshot? snapshot = null;
+        try
+        {
+            snapshot = await client.GetSnapshotAsync(ct).ConfigureAwait(false);
+        }
+        catch (HerdrException)
+        {
+            // Herdr nicht erreichbar → available: false, reason herdr_unavailable
+        }
+
+        var payload = Json.Write(w =>
+        {
+            w.WriteStartObject();
+            w.WriteNumber("v", 1);
+            w.WriteStartArray("jobs");
+            foreach (var job in jobs)
+            {
+                var (reason, _) = snapshot is null ? (CmdReasons.HerdrUnavailable, null) : Check(job, snapshot);
+                w.WriteStartObject();
+                w.WriteString("id", job.Id);
+                w.WriteString("title", job.Title);
+                w.WriteString("risk", job.Risk);
+                w.WriteBoolean("available", reason is null);
+                w.WriteNullableString("reason", reason);
+                w.WriteEndObject();
+            }
+
+            w.WriteEndArray();
+            w.WriteEndObject();
+        });
+        await hub.SetJobOptionsAsync(jobs.Select(j => new Discovery.JobOption(j.Id, j.Title)).ToList(), ct).ConfigureAwait(false);
+        await hub.SetRetainedStateAsync(Topics.StateJobs, payload, ct, onlyIfChanged: true).ConfigureAwait(false);
+    }
+
+    /// <summary>Vorbedingungen (ohne Seiteneffekt). Null = erfüllt.</summary>
+    public (string? Reason, string? Detail) Check(JobDefinition job, SessionSnapshot snapshot)
+    {
+        var workspaces = snapshot.Workspaces.Where(w => w.Label == job.Target).ToList();
+        if (workspaces.Count == 0)
+        {
+            return (CmdReasons.JobPrecondition, "Workspace fehlt");
+        }
+
+        if (workspaces.Count > 1)
+        {
+            return (CmdReasons.JobPrecondition, "Workspace mehrdeutig");
+        }
+
+        var named = snapshot.Agents.Where(a => a.Name == job.AgentName).ToList();
+        if (job.Start == JobDefinition.NewAgent)
+        {
+            if (named.Count > 0)
+            {
+                return (CmdReasons.JobPrecondition, "Agent läuft schon");
+            }
+
+            if (!Directory.Exists(job.Workdir))
+            {
+                return (CmdReasons.JobPrecondition, "Arbeitsordner fehlt");
+            }
+        }
+        else
+        {
+            if (named.Count != 1)
+            {
+                return (CmdReasons.JobPrecondition, "Agent läuft nicht");
+            }
+
+            if (AgentStates.Parse(named[0].AgentStatus) is not (AgentState.Idle or AgentState.Done))
+            {
+                return (CmdReasons.JobPrecondition, "Agent nicht idle/done");
+            }
+        }
+
+        if (job.RequiresFile is not null && !RequiresMet(job))
+        {
+            return (CmdReasons.JobPrecondition, "Voraussetzung fehlt");
+        }
+
+        return (null, null);
+    }
+
+    /// <summary>requires: Datei relativ zu workdir existiert und hat eine Zeile, die mit marker beginnt.</summary>
+    public static bool RequiresMet(JobDefinition job)
+    {
+        try
+        {
+            var root = Path.GetFullPath(job.Workdir);
+            var file = Path.GetFullPath(Path.Combine(root, job.RequiresFile!));
+            if (!file.StartsWith(root.TrimEnd('\\') + "\\", StringComparison.OrdinalIgnoreCase) || !File.Exists(file)
+                || new FileInfo(file).Length > MaxRequiresBytes)
+            {
+                return false;
+            }
+
+            return File.ReadLines(file).Any(l => l.StartsWith(job.RequiresMarker!, StringComparison.Ordinal));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Aktionsspezifische Prüfung für <c>job_run</c>. Liefert entweder eine Ablehnung oder die Ausführung
+    /// (die der Aufrufer erst nach dem Rate-Limit startet).
+    /// </summary>
+    public async Task<(CmdOutcome? Reject, Func<CancellationToken, Task<CmdOutcome>>? Execute)> PrepareAsync(Command cmd, CancellationToken ct)
+    {
+        var job = source.Current().FirstOrDefault(j => j.Id == cmd.JobId);
+        if (job is null)
+        {
+            return (CmdOutcome.Reject(CmdReasons.UnknownJob), null);
+        }
+
+        if (cmd.Params is { Count: > 0 })
+        {
+            return (CmdOutcome.Reject(CmdReasons.UnknownParam, "v1 kennt keine Parameter"), null);
+        }
+
+        SessionSnapshot snapshot;
+        try
+        {
+            snapshot = await client.GetSnapshotAsync(ct).ConfigureAwait(false);
+        }
+        catch (HerdrException)
+        {
+            return (CmdOutcome.Fail(CmdReasons.HerdrUnavailable), null);
+        }
+
+        var (reason, detail) = Check(job, snapshot);
+        if (reason is not null)
+        {
+            return (CmdOutcome.Reject(reason, detail), null);
+        }
+
+        if (Volatile.Read(ref _running) != 0)
+        {
+            return (CmdOutcome.Reject(CmdReasons.JobPrecondition, "anderer Auftrag startet gerade"), null);
+        }
+
+        var workspaceId = snapshot.Workspaces.Single(w => w.Label == job.Target).WorkspaceId;
+        var existing = snapshot.Agents.FirstOrDefault(a => a.Name == job.AgentName)?.PaneId;
+        return (null, token => RunAsync(job, workspaceId, existing, token));
+    }
+
+    private async Task<CmdOutcome> RunAsync(JobDefinition job, string workspaceId, string? existingPane, CancellationToken ct)
+    {
+        if (Interlocked.CompareExchange(ref _running, 1, 0) != 0)
+        {
+            return CmdOutcome.Reject(CmdReasons.JobPrecondition, "anderer Auftrag startet gerade");
+        }
+
+        try
+        {
+            client.Policy = JobCatalog.BuildPolicy(source.Current());
+            string paneId;
+            if (job.Start == JobDefinition.NewAgent)
+            {
+                paneId = await client.SplitPaneAsync(workspaceId, job.Workdir, ct).ConfigureAwait(false);
+                logger.LogInformation("Auftrag {Job}: Pane {Pane} angelegt, starte Agent {Name}", job.Id, paneId, job.AgentName);
+                await client.StartAgentAsync(paneId, job.StartSpec, StartReadiness, ct).ConfigureAwait(false);
+            }
+            else
+            {
+                paneId = existingPane!;
+            }
+
+            var status = await WaitForIdleAsync(paneId, ct).ConfigureAwait(false);
+            if (status is not (AgentState.Idle or AgentState.Done))
+            {
+                logger.LogWarning("Auftrag {Job}: Agent nicht bereit ({Status}), Prompt nicht gesendet", job.Id, status.ToWire());
+                return CmdOutcome.Fail(CmdReasons.JobPrecondition, $"Agent {status.ToWire()}, Prompt nicht gesendet");
+            }
+
+            await client.PromptAsync(paneId, job.Prompt, ct).ConfigureAwait(false);
+            logger.LogInformation("Auftrag {Job}: Prompt an {Pane} gesendet", job.Id, paneId);
+            await PublishStateAsync(ct).ConfigureAwait(false);
+            return CmdOutcome.Ok($"Auftrag {job.Id} gestartet");
+        }
+        catch (HerdrApiException ex)
+        {
+            logger.LogWarning("Auftrag {Job}: Herdr-Fehler {Code}", job.Id, ex.Code);
+            return CmdOutcome.Fail(CmdReasons.Internal, "Herdr: " + ForeignText.Clean(ex.Code, 60));
+        }
+        catch (HerdrException)
+        {
+            return CmdOutcome.Fail(CmdReasons.HerdrUnavailable);
+        }
+        finally
+        {
+            Volatile.Write(ref _running, 0);
+        }
+    }
+
+    private async Task<AgentState> WaitForIdleAsync(string paneId, CancellationToken ct)
+    {
+        var deadline = time.GetUtcNow() + IdleTimeout;
+        var last = AgentState.Unknown;
+        while (time.GetUtcNow() < deadline)
+        {
+            var agent = await client.GetAgentAsync(paneId, ct).ConfigureAwait(false);
+            last = AgentStates.Parse(agent?.AgentStatus);
+            if (last is AgentState.Idle or AgentState.Done or AgentState.Blocked)
+            {
+                return last;
+            }
+
+            await Task.Delay(PollInterval, time, ct).ConfigureAwait(false);
+        }
+
+        return last;
+    }
+}

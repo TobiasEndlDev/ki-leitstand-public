@@ -11,11 +11,15 @@ public static class LocalAiStatus
     public const string Busy = "beschäftigt";
     public const string Unknown = "unbekannt";
 
-    public static readonly IReadOnlyList<string> All = [Off, Loading, Ready, Busy, Unknown];
+    /// <summary>mqtt-v1 §14.2: /health erreichbar, running[].state = ready, aber loaded = false (Modell im Leerlauf entladen).</summary>
+    public const string Resting = "ruht";
+
+    public static readonly IReadOnlyList<string> All = [Off, Loading, Ready, Busy, Resting, Unknown];
 }
 
 /// <summary>Inhalt von <c>herdr/state/local_ai</c> (§6) ohne <c>ts</c>.</summary>
-public sealed record LocalAiState(string Status, string? Model, long? MaxContext, long? Queued, DateTimeOffset? LastCheck, string? Detail)
+public sealed record LocalAiState(string Status, string? Model, long? MaxContext, long? Queued, DateTimeOffset? LastCheck, string? Detail,
+    string? Mode = null)
 {
     public static LocalAiState Pending { get; } = new(LocalAiStatus.Unknown, null, null, null, null, "pending");
 
@@ -30,6 +34,7 @@ public sealed record LocalAiState(string Status, string? Model, long? MaxContext
         w.WriteNullableNumber("queued", Queued);
         w.WriteNullableString("last_check", Iso.Format(LastCheck));
         w.WriteNullableString("detail", Detail);
+        w.WriteNullableString("mode", Mode);
         w.WriteEndObject();
     });
 }
@@ -71,6 +76,16 @@ public static class StrataEvaluator
         var statusTask = probe.GetLaunchStatusAsync(ct);
         var health = await healthTask.ConfigureAwait(false);
         var status = await statusTask.ConfigureAwait(false);
+        var state = await EvaluateCoreAsync(probe, apiKey, now, health, status, ct).ConfigureAwait(false);
+
+        // Modus (§14.2): aus dem Lauf von `strata launch`, nicht aus dem letzten Kommando – übersteht Neustarts der Bridge.
+        var running = ParseLaunchStatus(status, out _);
+        return state with { Mode = running is null ? null : running.Count == 0 ? "aus" : "bereit" };
+    }
+
+    private static async Task<LocalAiState> EvaluateCoreAsync(IStrataProbe probe, string? apiKey, DateTimeOffset now,
+        HttpProbeResult health, CommandProbeResult status, CancellationToken ct)
+    {
 
         LocalAiState Unknown(string detail, string? model = null, long? maxContext = null) =>
             new(LocalAiStatus.Unknown, model, maxContext, null, now, detail);
@@ -117,7 +132,20 @@ public static class StrataEvaluator
 
         if (loaded == false)
         {
-            return new LocalAiState(LocalAiStatus.Loading, model, maxContext, null, now, null);
+            // §14.2: Start läuft → lädt; Lauf bereit, Modell aber entladen → ruht.
+            if (running is null)
+            {
+                return Unknown(statusError!, model, maxContext);
+            }
+
+            if (running.Count == 0)
+            {
+                return Unknown("not_launched", model, maxContext);
+            }
+
+            return running.Any(s => s != "ready")
+                ? new LocalAiState(LocalAiStatus.Loading, model, maxContext, null, now, null)
+                : new LocalAiState(LocalAiStatus.Resting, model, maxContext, null, now, null);
         }
 
         if (running is null)

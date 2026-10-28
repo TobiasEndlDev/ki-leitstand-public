@@ -11,6 +11,8 @@ public sealed class BridgeConfig
     public HerdrConfig Herdr { get; set; } = new();
     public AgentsConfig Agents { get; set; } = new();
     public LoggingConfig Logging { get; set; } = new();
+    public JobsConfig Jobs { get; set; } = new();
+    public AuditConfig Audit { get; set; } = new();
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
@@ -82,6 +84,13 @@ public sealed class StrataConfig
     [YamlMember(Alias = "command_timeout_s")]
     public int CommandTimeoutSeconds { get; set; } = 20;
 
+    /// <summary>Preset für local_ai_mode (contracts/strata-control.md).</summary>
+    public string Preset { get; set; } = "IQ2_XS 64K";
+
+    /// <summary>Höchstdauer für `strata launch … --yes --no-tui` (Start lädt ca. 15 s warm).</summary>
+    [YamlMember(Alias = "start_timeout_s")]
+    public int StartTimeoutSeconds { get; set; } = 180;
+
     public string ResolvedCliPath => Environment.ExpandEnvironmentVariables(CliPath);
 }
 
@@ -114,6 +123,26 @@ public sealed class AgentsConfig
 
     [YamlMember(Alias = "event_throttle_s")]
     public int EventThrottleSeconds { get; set; } = 5;
+}
+
+public sealed class JobsConfig
+{
+    /// <summary>Pfad zu jobs.yaml (Umgebungsvariablen erlaubt). Leer → %APPDATA%herdr-ha-bridgejobs.yaml.</summary>
+    public string? Path { get; set; }
+
+    public string ResolvedPath => string.IsNullOrWhiteSpace(Path)
+        ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "jobs.yaml")
+        : Environment.ExpandEnvironmentVariables(Path);
+}
+
+public sealed class AuditConfig
+{
+    /// <summary>Leer → %LOCALAPPDATA%herdr-ha-bridgeudit (approval-v1 §8).</summary>
+    public string? Directory { get; set; }
+
+    public string ResolvedDirectory => string.IsNullOrWhiteSpace(Directory)
+        ? Audit.JsonlAuditLog.DefaultDirectory
+        : Environment.ExpandEnvironmentVariables(Directory);
 }
 
 public sealed class LoggingConfig

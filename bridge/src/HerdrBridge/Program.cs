@@ -1,5 +1,9 @@
 using System.Reflection;
 using HerdrBridge.Agents;
+using HerdrBridge.Approvals;
+using HerdrBridge.Audit;
+using HerdrBridge.Commands;
+using HerdrBridge.Jobs;
 using HerdrBridge.Config;
 using HerdrBridge.Herdr;
 using HerdrBridge.Logging;
@@ -53,7 +57,7 @@ public static class Program
             console && !dryRun,
             level));
 
-        AddBridgeServices(builder.Services, config, version, dryRun);
+        AddBridgeServices(builder.Services, config, version, dryRun, ArgValue(args, "--command-file"));
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HerdrBridge");
@@ -66,7 +70,8 @@ public static class Program
         return 0;
     }
 
-    public static void AddBridgeServices(IServiceCollection services, BridgeConfig config, string version, bool dryRun)
+    public static void AddBridgeServices(IServiceCollection services, BridgeConfig config, string version, bool dryRun,
+        string? commandFile = null)
     {
         services.AddSingleton(config);
         services.AddSingleton(config.Mqtt);
@@ -86,12 +91,33 @@ public static class Program
             TimeSpan.FromSeconds(config.Herdr.RequestTimeoutSeconds)));
         services.AddSingleton<AgentTracker>();
         services.AddSingleton<IStrataProbe>(_ => new StrataProbe(config.Strata));
+        services.AddSingleton<IStrataControl>(_ => new StrataControl(config.Strata));
+        services.AddSingleton<IAuditLog>(sp => new JsonlAuditLog(config.Audit.ResolvedDirectory, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new ApprovalStore(sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<BridgeHub>(),
+            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ApprovalService>>()));
+        services.AddSingleton<IJobSource>(sp => new FileJobSource(config.Jobs.ResolvedPath, sp.GetRequiredService<ILogger<FileJobSource>>()));
+        services.AddSingleton<JobService>();
+        services.AddSingleton<StrataMonitor>();
+        services.AddSingleton(sp =>
+        {
+            var processor = ActivatorUtilities.CreateInstance<CommandProcessor>(sp);
+            var monitor = sp.GetRequiredService<StrataMonitor>();
+            processor.RefreshLocalAi = async ct => await monitor.CheckOnceAsync(ct).ConfigureAwait(false);
+            return processor;
+        });
+        services.AddSingleton<CommandDispatcher>();
 
         // Reihenfolge der Dienste: zuerst die MQTT-Seite (hängt den Sink an), dann die Quellen.
         if (dryRun)
         {
             services.AddSingleton<DryRunSink>();
             services.AddHostedService<DryRunService>();
+            if (commandFile is not null)
+            {
+                services.AddHostedService(sp => new DryRunCommandFeeder(commandFile, sp.GetRequiredService<CommandDispatcher>(),
+                    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DryRunCommandFeeder>>()));
+            }
         }
         else
         {
@@ -100,7 +126,10 @@ public static class Program
 
         services.AddHostedService<AgentsPublisher>();
         services.AddHostedService<HerdrMonitor>();
-        services.AddHostedService<StrataMonitor>();
+        services.AddHostedService(sp => sp.GetRequiredService<StrataMonitor>());
+        services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
+        services.AddHostedService(sp => sp.GetRequiredService<JobService>());
+        services.AddHostedService(sp => sp.GetRequiredService<CommandDispatcher>());
     }
 
     private static string? ArgValue(string[] args, string name)

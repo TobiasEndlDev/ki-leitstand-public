@@ -27,7 +27,21 @@ public static class Discovery
     private const string OverviewAttributesTemplate =
         "{{ {'agents': value_json.agents, 'counts': value_json.counts, 'truncated': value_json.truncated, 'ts': value_json.ts} | tojson if value_json.v == 1 else {} | tojson }}";
 
-    public static IReadOnlyList<Entity> All(string bridgeVersion) =>
+    /// <summary>Job-Auswahl: Anzeige-Titel → job_id.</summary>
+    public sealed record JobOption(string Id, string Title);
+
+    /// <summary>Dynamische Optionen (Agent-IDs, Jobs); Änderungen → Discovery neu (§14.3).</summary>
+    public sealed record Options(IReadOnlyList<string> AgentIds, IReadOnlyList<JobOption> Jobs)
+    {
+        public static readonly Options Empty = new([], []);
+    }
+
+    /// <summary>Platzhalter-Option, wenn es keine Agenten bzw. Jobs gibt (HA braucht mindestens eine Option).</summary>
+    public const string NoneOption = "keiner";
+
+    public static IReadOnlyList<Entity> All(string bridgeVersion) => All(bridgeVersion, Options.Empty);
+
+    public static IReadOnlyList<Entity> All(string bridgeVersion, Options options) =>
     [
         new("binary_sensor", "bridge_online", Build(bridgeVersion, "binary_sensor", "bridge_online", "Agenten-Brücke online", w =>
         {
@@ -35,6 +49,7 @@ public static class Discovery
             w.WriteString("payload_on", Topics.Online);
             w.WriteString("payload_off", Topics.Offline);
             w.WriteString("device_class", "connectivity");
+            w.WriteString("json_attributes_topic", Topics.Info);
         }, AvailabilityKind.None)),
 
         new("sensor", "local_ai_status", Build(bridgeVersion, "sensor", "local_ai_status", "Lokale KI – Status", w =>
@@ -62,7 +77,109 @@ public static class Discovery
             w.WriteString("json_attributes_topic", Topics.StateAgents);
             w.WriteString("json_attributes_template", OverviewAttributesTemplate);
         }, AvailabilityKind.BridgeAndHerdr)),
+
+        .. Phase4(bridgeVersion, options),
     ];
+
+    // request_id aus Zeitstempel in Mikrosekunden (Schema: ^[A-Za-z0-9_-]{8,64}$), ts mit Zeitzone (utcnow().isoformat()).
+    private static string RequestIdExpr(string prefix) =>
+        "'" + prefix + "' ~ ((as_timestamp(now()) * 1000000) | int | string)";
+
+    private const string TsExpr = "utcnow().isoformat()";
+
+    private static readonly System.Text.Json.JsonSerializerOptions TemplateJson = new()
+    {
+        Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    internal static string StopTemplate =>
+        "{{ {'v': 1, 'action': 'agent_stop', 'request_id': " + RequestIdExpr("btn-") + ", 'ts': " + TsExpr
+        + ", 'target': states('select.agents_target')} | tojson }}";
+
+    /// <summary>Titel → job_id als Jinja-Dict (JSON-Literal); unbekannter Titel → <c>unbekannt</c> (Bridge: unknown_job).</summary>
+    internal static string JobRunTemplate(IReadOnlyList<JobOption> jobs) =>
+        "{% set m = " + System.Text.Json.JsonSerializer.Serialize(jobs.ToDictionary(j => j.Title, j => j.Id), TemplateJson) + " %}"
+        + "{{ {'v': 1, 'action': 'job_run', 'request_id': " + RequestIdExpr("btn-") + ", 'ts': " + TsExpr
+        + ", 'job_id': m.get(states('select.agents_job'), 'unbekannt')} | tojson }}";
+
+    internal const string LocalAiModeCommandTemplate =
+        "{{ {'v': 1, 'action': 'local_ai_mode', 'request_id': 'sel-' ~ ((as_timestamp(now()) * 1000000) | int | string), 'ts': utcnow().isoformat(), 'mode': {'Aus': 'aus', 'Bereit': 'bereit'}[value]} | tojson }}";
+
+    private const string LocalAiModeValueTemplate =
+        "{{ {'aus': 'Aus', 'bereit': 'Bereit'}.get(value_json.mode) if value_json.v == 1 and value_json.mode is defined and value_json.mode is not none else None }}";
+
+    private const string ApprovalsCountTemplate =
+        "{{ value_json.count if value_json.v == 1 and value_json.count is defined else None }}";
+
+    private const string ApprovalsAttributesTemplate =
+        "{{ {'approvals': value_json.approvals} | tojson if value_json.v == 1 else {} | tojson }}";
+
+    private const string JobsAttributesTemplate =
+        "{{ {'jobs': value_json.jobs} | tojson if value_json.v == 1 else {} | tojson }}";
+
+    private static IEnumerable<Entity> Phase4(string version, Options options)
+    {
+        yield return new("sensor", "agents_pending_approvals", Build(version, "sensor", "agents_pending_approvals", "Offene Freigaben", w =>
+        {
+            w.WriteString("state_topic", Topics.StateApprovals);
+            w.WriteString("value_template", ApprovalsCountTemplate);
+            w.WriteString("json_attributes_topic", Topics.StateApprovals);
+            w.WriteString("json_attributes_template", ApprovalsAttributesTemplate);
+        }, AvailabilityKind.BridgeAndHerdr));
+
+        yield return new("select", "agents_target", Build(version, "select", "agents_target", "Agent wählen", w =>
+        {
+            w.WriteString("command_topic", Topics.UiAgentsTarget);
+            w.WriteBoolean("optimistic", true);
+            w.WriteBoolean("retain", false);
+            WriteOptions(w, options.AgentIds);
+        }, AvailabilityKind.BridgeAndHerdr));
+
+        yield return new("button", "agents_stop", Build(version, "button", "agents_stop", "Agent stoppen", w =>
+        {
+            w.WriteString("command_topic", Topics.CommandPrefix + "agent_stop");
+            w.WriteString("command_template", StopTemplate);
+            w.WriteBoolean("retain", false);
+        }, AvailabilityKind.BridgeAndHerdr));
+
+        yield return new("select", "agents_job", Build(version, "select", "agents_job", "Auftrag wählen", w =>
+        {
+            w.WriteString("command_topic", Topics.UiAgentsJob);
+            w.WriteBoolean("optimistic", true);
+            w.WriteBoolean("retain", false);
+            WriteOptions(w, options.Jobs.Select(j => j.Title).ToList());
+            w.WriteString("json_attributes_topic", Topics.StateJobs);
+            w.WriteString("json_attributes_template", JobsAttributesTemplate);
+        }, AvailabilityKind.BridgeAndHerdr));
+
+        yield return new("button", "agents_job_run", Build(version, "button", "agents_job_run", "Auftrag starten", w =>
+        {
+            w.WriteString("command_topic", Topics.CommandPrefix + "job_run");
+            w.WriteString("command_template", JobRunTemplate(options.Jobs));
+            w.WriteBoolean("retain", false);
+        }, AvailabilityKind.BridgeAndHerdr));
+
+        yield return new("select", "local_ai_mode", Build(version, "select", "local_ai_mode", "Lokale KI – Modus", w =>
+        {
+            w.WriteString("command_topic", Topics.CommandPrefix + "local_ai_mode");
+            w.WriteString("command_template", LocalAiModeCommandTemplate);
+            w.WriteBoolean("retain", false);
+            w.WriteString("state_topic", Topics.StateLocalAi);
+            w.WriteString("value_template", LocalAiModeValueTemplate);
+            WriteOptions(w, ["Aus", "Bereit"]);
+        }, AvailabilityKind.Bridge));
+    }
+
+    private static void WriteOptions(Utf8JsonWriter w, IReadOnlyList<string> values)
+    {
+        w.WriteStartArray("options");
+        foreach (var v in values.Count == 0 ? [NoneOption] : values)
+        {
+            w.WriteStringValue(v);
+        }
+
+        w.WriteEndArray();
+    }
 
     private static Entity CountSensor(string version, string objectId, string name, string field) =>
         new("sensor", objectId, Build(version, "sensor", objectId, name, w =>
