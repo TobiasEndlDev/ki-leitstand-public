@@ -213,7 +213,16 @@ public class DiscoveryTests
         Assert.Equal(["herdr/bridge/availability", "herdr/bridge/herdr"], av);
         Assert.Equal("all", c.GetProperty("availability_mode").GetString());
         Assert.Equal("herdr/state/agents", c.GetProperty("state_topic").GetString());
-        Assert.Equal("measurement", c.GetProperty("state_class").GetString());
+        if (objectId == "agents_overview")
+        {
+            // §8: state_class: measurement nur für die drei Zähl-Sensoren.
+            Assert.False(c.TryGetProperty("state_class", out _));
+        }
+        else
+        {
+            Assert.Equal("measurement", c.GetProperty("state_class").GetString());
+        }
+
         Assert.False(c.TryGetProperty("unit_of_measurement", out _));
 
         var template = c.GetProperty("value_template").GetString()!;

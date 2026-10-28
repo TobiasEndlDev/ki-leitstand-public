@@ -185,3 +185,16 @@ Grundlage: `team/bridge-phase3-answers.md` und `contracts/mqtt-v1.md` v1.0.1 (Ha
 dotnet build HerdrBridge.slnx   →   0 Warnung(en), 0 Fehler
 dotnet test  HerdrBridge.slnx   →   Bestanden! Fehler: 0, erfolgreich: 153, gesamt: 153 (3 Läufe stabil)
 ```
+
+## 8. Nachtrag 2 – Socket-Pfad und `state_class` (Antworten 2)
+
+Grundlage: `team/bridge-phase3-answers-2.md`. Vorher `git merge main` (fast-forward auf `89f4fd0`).
+
+- **Rangfolge Socket-Pfad, ausdrücklich vor implizit:** (1) `herdr.socket_path` aus `bridge.yaml`, (2) `HERDR_SOCKET_PATH`, (3) `%APPDATA%\herdr\herdr.sock`. `NamedPipeHerdrTransport.ResolveSocketPath` liefert zusätzlich die Quelle; Kommentare in `BridgeConfig.cs` und `bridge.example.yaml` angeglichen. Beim Start steht einmal im Log: `Herdr-Socket: <pfad> (Quelle: config|env|default)`. Geprüft per Dry-Run aus einer Herdr-Pane (`HERDR_SOCKET_PATH` gesetzt) mit konfiguriertem Pfad → `Quelle: config`. Die echte Session wurde dabei nicht berührt (Pfad existierte nicht), die laufende Bridge in `bridge-run` nicht angefasst.
+- **Tests:** `SocketPathTests` – Konfiguration schlägt Umgebung, Umgebung bei leerer/fehlender Konfiguration, Standardpfad, Umgebungsvariablen im konfigurierten Pfad werden aufgelöst.
+- **`sensor.agents_overview`:** `state_class` entfernt (Vertrag §8: `measurement` nur für die drei Zähl-Sensoren). Der Discovery-Test prüft das jetzt. Hinweis: HA übernimmt die geänderte Discovery beim nächsten Start der Bridge (retained Konfiguration wird überschrieben).
+
+```
+dotnet build HerdrBridge.slnx   →   0 Warnung(en), 0 Fehler
+dotnet test  HerdrBridge.slnx   →   Bestanden! Fehler: 0, erfolgreich: 157, gesamt: 157
+```

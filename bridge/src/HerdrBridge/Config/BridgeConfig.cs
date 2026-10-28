@@ -87,7 +87,7 @@ public sealed class StrataConfig
 
 public sealed class HerdrConfig
 {
-    /// <summary>Leer → HERDR_SOCKET_PATH → %APPDATA%\herdr\herdr.sock.</summary>
+    /// <summary>Ausdrücklich vor implizit: gesetzt → dieser Pfad; leer → HERDR_SOCKET_PATH → %APPDATA%\herdr\herdr.sock.</summary>
     public string? SocketPath { get; set; }
 
     public uint ExpectedProtocol { get; set; } = 22;
