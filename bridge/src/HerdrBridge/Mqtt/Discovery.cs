@@ -59,7 +59,6 @@ public static class Discovery
         {
             w.WriteString("state_topic", Topics.StateAgents);
             w.WriteString("value_template", TotalTemplate);
-            w.WriteString("state_class", "measurement");
             w.WriteString("json_attributes_topic", Topics.StateAgents);
             w.WriteString("json_attributes_template", OverviewAttributesTemplate);
         }, AvailabilityKind.BridgeAndHerdr)),

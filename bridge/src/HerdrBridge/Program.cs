@@ -59,6 +59,8 @@ public static class Program
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HerdrBridge");
         logger.LogInformation("herdr-ha-bridge {Version} startet (dry-run: {DryRun}, Herdr-Protokoll erwartet {Protocol})",
             version, dryRun, config.Herdr.ExpectedProtocol);
+        var (socketPath, socketSource) = NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath);
+        logger.LogInformation("Herdr-Socket: {SocketPath} (Quelle: {Source})", socketPath, socketSource);
         await host.RunAsync().ConfigureAwait(false);
         logger.LogInformation("herdr-ha-bridge beendet");
         return 0;
@@ -79,7 +81,7 @@ public static class Program
             sp.GetRequiredService<ILogger<BridgeHub>>()));
 
         services.AddSingleton<IHerdrTransport>(_ => new NamedPipeHerdrTransport(
-            NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath), TimeSpan.FromSeconds(2)));
+            NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath).Path, TimeSpan.FromSeconds(2)));
         services.AddSingleton(sp => new HerdrClient(sp.GetRequiredService<IHerdrTransport>(),
             TimeSpan.FromSeconds(config.Herdr.RequestTimeoutSeconds)));
         services.AddSingleton<AgentTracker>();

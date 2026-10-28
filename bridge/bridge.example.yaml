@@ -26,7 +26,8 @@ strata:
   command_timeout_s: 20
 
 herdr:
-  # leer = HERDR_SOCKET_PATH (falls gesetzt), sonst %APPDATA%\herdr\herdr.sock
+  # gesetzt = hat Vorrang (auch vor HERDR_SOCKET_PATH); leer = HERDR_SOCKET_PATH (falls gesetzt),
+  # sonst %APPDATA%\herdr\herdr.sock
   socket_path:
   expected_protocol: 22
   resync_interval_s: 600        # Sicherheitsnetz: vollständiger Abgleich alle 10 min

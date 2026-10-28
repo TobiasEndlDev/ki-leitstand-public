@@ -63,21 +63,25 @@ public sealed class NamedPipeHerdrTransport(string socketPath, TimeSpan connectT
         }
     }
 
-    /// <summary>Pfad nach Auftrag §2.2/§3: HERDR_SOCKET_PATH hat Vorrang, dann Konfiguration, dann %APPDATA%\herdr\herdr.sock.</summary>
-    public static string ResolveSocketPath(string? configured)
+    /// <summary>
+    /// Socket-Pfad, ausdrücklich vor implizit: (1) <c>herdr.socket_path</c> aus bridge.yaml, (2) HERDR_SOCKET_PATH,
+    /// (3) %APPDATA%\herdr\herdr.sock. Liefert zusätzlich die Quelle (<c>config</c>|<c>env</c>|<c>default</c>) fürs Log.
+    /// </summary>
+    public static (string Path, string Source) ResolveSocketPath(string? configured, Func<string, string?>? getEnv = null)
     {
-        var fromEnv = Environment.GetEnvironmentVariable("HERDR_SOCKET_PATH");
-        if (!string.IsNullOrWhiteSpace(fromEnv))
-        {
-            return fromEnv;
-        }
-
+        getEnv ??= Environment.GetEnvironmentVariable;
         if (!string.IsNullOrWhiteSpace(configured))
         {
-            return Environment.ExpandEnvironmentVariables(configured);
+            return (Environment.ExpandEnvironmentVariables(configured), "config");
         }
 
-        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr", "herdr.sock");
+        var fromEnv = getEnv("HERDR_SOCKET_PATH");
+        if (!string.IsNullOrWhiteSpace(fromEnv))
+        {
+            return (fromEnv, "env");
+        }
+
+        return (Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr", "herdr.sock"), "default");
     }
 }
 

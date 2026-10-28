@@ -205,3 +205,45 @@ public class ConfigTests
         Assert.DoesNotMatch(@"\b192\.168\.", yaml);
     }
 }
+
+public class SocketPathTests
+{
+    private static string? NoEnv(string _) => null;
+
+    private static Func<string, string?> Env(string value) => name => name == "HERDR_SOCKET_PATH" ? value : null;
+
+    [Fact]
+    public void ConfiguredPath_WinsOverEnvironment()
+    {
+        var (path, source) = HerdrBridge.Herdr.NamedPipeHerdrTransport.ResolveSocketPath(@"C:\test\herdr.sock", Env(@"C:\env\herdr.sock"));
+        Assert.Equal(@"C:\test\herdr.sock", path);
+        Assert.Equal("config", source);
+    }
+
+    [Fact]
+    public void Environment_UsedWhenConfigEmpty()
+    {
+        foreach (var configured in new[] { null, "", "   " })
+        {
+            var (path, source) = HerdrBridge.Herdr.NamedPipeHerdrTransport.ResolveSocketPath(configured, Env(@"C:\env\herdr.sock"));
+            Assert.Equal(@"C:\env\herdr.sock", path);
+            Assert.Equal("env", source);
+        }
+    }
+
+    [Fact]
+    public void Default_IsAppDataHerdrSock()
+    {
+        var (path, source) = HerdrBridge.Herdr.NamedPipeHerdrTransport.ResolveSocketPath(null, NoEnv);
+        Assert.Equal(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr", "herdr.sock"), path);
+        Assert.Equal("default", source);
+    }
+
+    [Fact]
+    public void ConfiguredPath_ExpandsEnvironmentVariables()
+    {
+        var (path, _) = HerdrBridge.Herdr.NamedPipeHerdrTransport.ResolveSocketPath(@"%APPDATA%\herdr\sessions\x\herdr.sock", NoEnv);
+        Assert.DoesNotContain("%", path);
+        Assert.EndsWith(@"\herdr\sessions\x\herdr.sock", path);
+    }
+}
