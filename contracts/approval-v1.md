@@ -1,6 +1,6 @@
 # Freigabe-Vertrag v1 – Hook `herdr-approve` ↔ Bridge ↔ HA
 
-Stand: 28.10.2026 · **v1.0** (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
+Stand: 28.10.2026 · **v1.0.1** (§10 Nachtrag Koordinator) · v1.0 (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
 
 Grundlage: Briefing D9, D10, §8 (Grundsätze 2–3), Phase 4 Punkt 4, Anhang A. Hook-Format geprüft gegen die Claude-Code-Doku (Hooks, Ereignis `PermissionRequest`, Stand 28.10.2026). Claude Code 2.1.292 installiert. **Der Bridge-Entwickler prüft das Ausgabeformat zusätzlich live** mit einem Test-Agenten in einer eigenen Herdr-Test-Session.
 
@@ -98,3 +98,16 @@ JSONL, eine Datei je Monat unter `logs/` des Repos (nicht versioniert) bzw. `%LO
 - Werkzeug-Aufrufe, die Claude Code ohne Rückfrage erlaubt (Allowlist, Auto-Modus), erreichen den Hook nie. Was sie tun, sieht nur der Leitstand (Phase 5) über die Pane.
 - Die Hochrisiko-Liste ist eine Liste: Was sie nicht kennt, gilt als normal, sofern das Werkzeug bekannt ist. Der Klartext im Push ist die zweite Sicherung.
 - Kompromittierter HA-Host (§6).
+
+---
+
+## 10. Nachtrag v1.0.1 (Rückfragen Bridge-Entwickler Q-1 bis Q-8, 28.10.2026)
+
+1. **Vertrauensdialog (Q-1):** Betriebsregel: Jeder `workdir` aus `jobs.yaml` wird vorab einmal mit `claude` geöffnet und vertraut (für `ha-voice` erledigt). Zusätzlich darf die Bridge nach `agent.start` und vor `agent.prompt` **lesend** `agent.read` (nur `source: visible`, höchstens 40 Zeilen) aufrufen. Erkennt sie den Vertrauensdialog von Claude Code, sendet sie nichts und antwortet `job_precondition`, detail „Ordner nicht vertraut“. mqtt-v1 §14.5 wird um `agent.read` (nur in diesem Fall) ergänzt.
+2. **Hochrisiko-Hinweis auflösen (Q-2):** `terminal`, sobald der Agent nach dem Hinweis `blocked` verlässt **oder** nach dem Hinweis `working` meldet (Herdr erkennt die Rückfrage nicht immer als `blocked`). Spätestens nach 30 min `expired`.
+3. **Grenzen (Q-3):** 1 Kommando/s je Aktion; `local_ai_mode` zusätzlich höchstens 1 je 30 s (kein Hin- und Herschalten von Strata).
+4. **Hochrisiko-Liste (Q-4):** Die Ergänzungen sind übernommen: `git push -d`, `git push <remote> :<ref>`, `git push --mirror`, `git branch -d/-D`, Alias `ri`, `secrets*.yml`, `-EncodedCommand` wird dekodiert und geprüft (nicht dekodierbar → unklar), verschachtelte Befehle (`bash -c`, `cmd /c`, `powershell -Command`, `$(…)`) werden rekursiv geprüft, ein vom Hook gekürzter String (≥ 2000 Zeichen) → unklar.
+5. **`expired` (Q-5):** Nach Fristablauf meldet die Bridge `expired` (nach der Nonce-Prüfung). `already_resolved` nur nach Entscheidung oder Abbruch.
+6. **`clock_skew_s` (Q-6):** nur aus `ts` schema-gültiger Kommandos, sonst `null`.
+7. **Herdr-Session (Q-7):** Der Hook sendet zusätzlich `herdr_socket_path` (aus `HERDR_SOCKET_PATH`). Passt er nicht zum Socket der Bridge → `no_decision`.
+8. **Neustart (Q-8):** Bereits gesehene `request_id`s speichert die Bridge 24 h in einer Datei unter `%LOCALAPPDATA%\herdr-ha-bridge\state\`. Offene Freigaben gehen beim Neustart verloren: Der Hook endet ohne Entscheidung. Das ist sicher und gewollt.
