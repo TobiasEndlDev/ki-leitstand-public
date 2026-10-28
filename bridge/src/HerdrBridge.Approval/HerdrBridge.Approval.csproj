@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Gemeinsam für Bridge und Hook herdr-approve: Hochrisiko-Liste (approval-v1 §5), Pipe-Protokoll (§3), Fremdtext. -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>HerdrBridge.Approval</RootNamespace>
+    <Version>0.4.0</Version>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="HerdrBridge.Tests" />
+  </ItemGroup>
+</Project>

@@ -1,6 +1,8 @@
 <Solution>
   <Folder Name="/src/">
     <Project Path="src/HerdrBridge/HerdrBridge.csproj" />
+    <Project Path="src/HerdrBridge.Approval/HerdrBridge.Approval.csproj" />
+    <Project Path="src/HerdrApprove/HerdrApprove.csproj" />
   </Folder>
   <Project Path="../tests/bridge/HerdrBridge.Tests/HerdrBridge.Tests.csproj" />
 </Solution>

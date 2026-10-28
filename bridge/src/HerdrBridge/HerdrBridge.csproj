@@ -20,4 +20,8 @@
     <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HerdrBridge.Approval\HerdrBridge.Approval.csproj" />
+  </ItemGroup>
 </Project>
