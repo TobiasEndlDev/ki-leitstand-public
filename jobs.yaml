@@ -1,6 +1,6 @@
 # Job-Katalog (Briefing D11, Anhang C) · v1 (Phase 4, freigegeben 28.10.2026, F-5/F-6) · Aufträge von Tobias (T8, 28.10.2026)
 #
-# Betrieb: Die Bridge liest eine geprüfte Kopie unter %APPDATA%herdr-ha-bridgejobs.yaml (mqtt-v1 §14.7), nicht diese Datei.
+# Betrieb: Die Bridge liest eine geprüfte Kopie unter %APPDATA%\herdr-ha-bridge\jobs.yaml (mqtt-v1 §14.7), nicht diese Datei.
 # Regeln (prüft die Bridge deterministisch, siehe contracts/cmd.schema.json, Aktion job_run):
 # - Nur diese Jobs sind startbar. Der Prompt wird unverändert gesendet; Parameter gibt es in v1 nicht.
 # - target = Herdr-Workspace-Label. Der Workspace muss existieren (die Bridge legt keine Workspaces an).
