@@ -21,11 +21,19 @@
   powershell -ExecutionPolicy Bypass -File bridge\scripts\install-autostart.ps1
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File bridge\scripts\install-autostart.ps1 -StartNow
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File bridge\scripts\install-autostart.ps1 -Update
+
+  -Update (Phase 4): laufende Aufgabe stoppen, Bridge und Hook neu veröffentlichen, Aufgabe starten.
+  bridge.yaml und die Aufgabe selbst bleiben unverändert. Ein gerade wartender Hook verliert dabei seine
+  Freigabe (Claude Code fragt dann normal im Terminal). Der Hook herdr-approve landet in
+  %LOCALAPPDATA%\herdr-ha-bridge\hook und wird NICHT registriert (dafür register-approve-hook.ps1).
 #>
 [CmdletBinding()]
 param(
     [switch]$StartNow,
-    [switch]$SkipPublish
+    [switch]$SkipPublish,
+    [switch]$Update
 )
 
 $ErrorActionPreference = 'Stop'
@@ -36,10 +44,33 @@ $AppDir = Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\app'
 $ConfigDir = Join-Path $env:APPDATA 'herdr-ha-bridge'
 $ConfigFile = Join-Path $ConfigDir 'bridge.yaml'
 $Exe = Join-Path $AppDir 'herdr-ha-bridge.exe'
+$HookDir = Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\hook'
 
 $RepoBridge = Split-Path -Parent $PSScriptRoot           # ...\bridge
 $Project = Join-Path $RepoBridge 'src\HerdrBridge\HerdrBridge.csproj'
+$HookProject = Join-Path $RepoBridge 'src\HerdrApprove\HerdrApprove.csproj'
 $Example = Join-Path $RepoBridge 'bridge.example.yaml'
+
+# Update: stoppen → veröffentlichen → starten, Konfiguration und Aufgabe unverändert
+if ($Update) {
+    $task = Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -ErrorAction SilentlyContinue
+    if (-not $task) { throw "Aufgabe $TaskPath$TaskName nicht gefunden - zuerst ohne -Update installieren." }
+    if ($task.State -eq 'Running') {
+        Write-Host 'Stoppe laufende Bridge ...'
+        Stop-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+        for ($i = 0; $i -lt 20 -and (Get-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath).State -eq 'Running'; $i++) { Start-Sleep -Milliseconds 500 }
+    }
+    & dotnet publish $Project -c Release -o $AppDir --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish (Bridge) fehlgeschlagen (Exit $LASTEXITCODE) - Aufgabe ist gestoppt, alte Version mit Start-ScheduledTask wieder starten." }
+    & dotnet publish $HookProject -c Release -o $HookDir --nologo
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Hook nicht veröffentlicht (Exit $LASTEXITCODE) - evtl. wartet gerade ein Hook (Datei gesperrt). Später mit -Update wiederholen." }
+    if (-not (Select-String -Path $ConfigFile -Pattern '^jobs:' -Quiet)) {
+        Write-Warning "bridge.yaml hat keinen Abschnitt 'jobs:' - ohne jobs.path sucht die Bridge %APPDATA%\herdr-ha-bridge\jobs.yaml (siehe bridge.example.yaml)."
+    }
+    Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
+    Write-Host "Update fertig, Aufgabe gestartet. Log: $(Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\logs\herdr-ha-bridge.log')"
+    exit 0
+}
 
 # 1. Veröffentlichen
 if (-not $SkipPublish) {
@@ -52,6 +83,8 @@ if (-not $SkipPublish) {
     }
     & dotnet publish $Project -c Release -o $AppDir --nologo
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish fehlgeschlagen (Exit $LASTEXITCODE)" }
+    & dotnet publish $HookProject -c Release -o $HookDir --nologo
+    if ($LASTEXITCODE -ne 0) { throw "dotnet publish (Hook) fehlgeschlagen (Exit $LASTEXITCODE)" }
 }
 if (-not (Test-Path $Exe)) { throw "Programm nicht gefunden: $Exe" }
 
@@ -93,7 +126,7 @@ $settings = New-ScheduledTaskSettingsSet `
 try {
     Register-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath -Action $action -Trigger $trigger `
         -Principal $principal -Settings $settings -Force `
-        -Description 'herdr-ha-bridge: spiegelt Herdr-Agenten und Strata nach MQTT (nur lesend, Phase 3)' | Out-Null
+        -Description 'herdr-ha-bridge: spiegelt Herdr-Agenten und Strata nach MQTT, Kommandos und Freigaben (Phase 4)' | Out-Null
 } catch [Microsoft.Management.Infrastructure.CimException] {
     if ($_.Exception.Message -match 'Zugriff|Access') {
         Write-Error 'ADMIN-SCHRITT: Registrieren der Aufgabe wurde verweigert. Skript in einer PowerShell "Als Administrator" erneut ausführen (mit -SkipPublish).'

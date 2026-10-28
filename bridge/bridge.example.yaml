@@ -1,4 +1,4 @@
-# herdr-ha-bridge – Beispielkonfiguration (Phase 3)
+# herdr-ha-bridge – Beispielkonfiguration (Phase 4)
 #
 # Echte Datei: %APPDATA%\herdr-ha-bridge\bridge.yaml  (nie ins Repo)
 # Keine Secrets hier:
@@ -24,6 +24,8 @@ strata:
   poll_interval_s: 30
   http_timeout_s: 5
   command_timeout_s: 20
+  preset: "IQ2_XS 64K"           # local_ai_mode (contracts/strata-control.md)
+  start_timeout_s: 180          # Höchstdauer für den Start (lädt ca. 15 s warm)
 
 herdr:
   # gesetzt = hat Vorrang (auch vor HERDR_SOCKET_PATH); leer = HERDR_SOCKET_PATH (falls gesetzt),
@@ -46,3 +48,17 @@ logging:
   level: Information
   max_file_mb: 5
   max_files: 5
+
+# Phase 4
+jobs:
+  # Auftragskatalog (Briefing D11). Leer = %APPDATA%\herdr-ha-bridge\jobs.yaml.
+  # Wird bei Änderung der Datei neu gelesen (spätestens nach 30 s bzw. beim nächsten job_run).
+  path: '%USERPROFILE%\Projekte\ki-leitstand\jobs.yaml'
+
+audit:
+  # leer = %LOCALAPPDATA%\herdr-ha-bridge\audit (audit-JJJJ-MM.jsonl, approval-v1 §8)
+  directory:
+
+state:
+  # leer = %LOCALAPPDATA%\herdr-ha-bridge\state (request_ids 24 h, übersteht Neustarts; approval-v1 §10.8)
+  directory:

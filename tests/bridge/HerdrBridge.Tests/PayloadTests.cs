@@ -115,7 +115,7 @@ public class LocalAiPayloadTests
         Assert.Equal(JsonValueKind.Null, r.GetProperty("max_context").ValueKind);
         Assert.Equal(JsonValueKind.Null, r.GetProperty("queued").ValueKind);
         Assert.Equal("timeout", r.GetProperty("detail").GetString());
-        Assert.False(r.TryGetProperty("mode", out _)); // erst ab v1.1
+        Assert.Equal(JsonValueKind.Null, r.GetProperty("mode").ValueKind); // v1.1: Modus unbekannt → null
         Assert.Contains("\"unbekannt\"", json); // UTF-8 im Klartext, nicht \u-escaped
     }
 
@@ -138,7 +138,7 @@ public class DiscoveryTests
     }
 
     [Fact]
-    public void ExactlySixDisplayEntities_NoControls()
+    public void DisplayAndControlEntities_V11()
     {
         Assert.Equal(
             [
@@ -148,9 +148,15 @@ public class DiscoveryTests
                 "homeassistant/sensor/herdr_bridge/agents_waiting/config",
                 "homeassistant/sensor/herdr_bridge/agents_done_unseen/config",
                 "homeassistant/sensor/herdr_bridge/agents_overview/config",
+                "homeassistant/sensor/herdr_bridge/agents_pending_approvals/config",
+                "homeassistant/select/herdr_bridge/agents_target/config",
+                "homeassistant/button/herdr_bridge/agents_stop/config",
+                "homeassistant/select/herdr_bridge/agents_job/config",
+                "homeassistant/button/herdr_bridge/agents_job_run/config",
+                "homeassistant/select/herdr_bridge/local_ai_mode/config",
             ],
             Entities.Select(e => e.Topic).ToArray());
-        Assert.DoesNotContain(Entities, e => e.Component is "select" or "button" or "text");
+        Assert.DoesNotContain(Entities, e => e.Component is "text");
     }
 
     [Theory]
@@ -190,13 +196,13 @@ public class DiscoveryTests
     }
 
     [Fact]
-    public void LocalAi_BridgeAvailabilityOnly_EnumWithFiveOptions()
+    public void LocalAi_BridgeAvailabilityOnly_EnumWithSixOptions_InclRuht()
     {
         var c = Config("local_ai_status");
         var av = c.GetProperty("availability").EnumerateArray().Select(a => a.GetProperty("topic").GetString()!).ToArray();
         Assert.Equal(["herdr/bridge/availability"], av);
         Assert.Equal("enum", c.GetProperty("device_class").GetString());
-        Assert.Equal(["aus", "lädt", "bereit", "beschäftigt", "unbekannt"],
+        Assert.Equal(["aus", "lädt", "bereit", "beschäftigt", "ruht", "unbekannt"],
             c.GetProperty("options").EnumerateArray().Select(o => o.GetString()!).ToArray());
         Assert.Equal("herdr/state/local_ai", c.GetProperty("state_topic").GetString());
     }

@@ -14,6 +14,54 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
 
     public IHerdrTransport Transport => transport;
 
+    private MutationPolicy _policy = MutationPolicy.ReadOnly;
+
+    /// <summary>Erlaubte schreibende Aufrufe (aus jobs.yaml). Standard: nur lesend.</summary>
+    public MutationPolicy Policy
+    {
+        get => Volatile.Read(ref _policy);
+        set => Volatile.Write(ref _policy, value);
+    }
+
+    /// <summary>agent_stop: genau eine Esc-Taste (D11).</summary>
+    public Task SendEscAsync(string paneId, CancellationToken ct) =>
+        RequestAsync(HerdrMethods.AgentSendKeys, new Dictionary<string, object?> { ["target"] = paneId, ["keys"] = new[] { "esc" } }, ct);
+
+    /// <summary>Neue Pane im Workspace, ohne Fokus, Arbeitsordner = workdir des Jobs. Liefert die neue Pane-ID.</summary>
+    public async Task<string> SplitPaneAsync(string workspaceId, string cwd, CancellationToken ct)
+    {
+        var result = await RequestAsync(HerdrMethods.PaneSplit, new Dictionary<string, object?>
+        {
+            ["workspace_id"] = workspaceId, ["direction"] = "right", ["focus"] = false, ["cwd"] = cwd,
+        }, ct).ConfigureAwait(false);
+        return result.TryGetProperty("pane", out var pane) && pane.TryGetProperty("pane_id", out var id) && id.GetString() is { Length: > 0 } s
+            ? s
+            : throw new HerdrProtocolException("pane.split ohne pane_id");
+    }
+
+    public Task StartAgentAsync(string paneId, AgentStartSpec spec, TimeSpan readiness, CancellationToken ct) =>
+        RequestAsync(HerdrMethods.AgentStart, new Dictionary<string, object?>
+        {
+            ["name"] = spec.Name, ["kind"] = spec.Kind, ["pane_id"] = paneId, ["args"] = spec.Args.ToArray(),
+            ["timeout_ms"] = (long)readiness.TotalMilliseconds,
+        }, ct, readiness + TimeSpan.FromSeconds(10));
+
+    /// <summary>Sichtbarer Bildschirminhalt (≤ 40 Zeilen) – nur zur Erkennung des Vertrauensdialogs, nie geloggt.</summary>
+    public async Task<string> ReadVisibleAsync(string target, CancellationToken ct)
+    {
+        var result = await RequestAsync(HerdrMethods.AgentRead, new Dictionary<string, object?>
+        {
+            ["target"] = target, ["source"] = "visible", ["lines"] = (long)HerdrMethods.AgentReadMaxLines,
+        }, ct).ConfigureAwait(false);
+        return result.TryGetProperty("read", out var read) && read.TryGetProperty("text", out var text) && text.GetString() is { } s
+            ? s
+            : throw new HerdrProtocolException("agent.read ohne text");
+    }
+
+    /// <summary>Prompt unverändert senden (ohne Warten).</summary>
+    public Task PromptAsync(string target, string text, CancellationToken ct) =>
+        RequestAsync(HerdrMethods.AgentPrompt, new Dictionary<string, object?> { ["target"] = target, ["text"] = text }, ct);
+
     public async Task<SessionSnapshot> GetSnapshotAsync(CancellationToken ct)
     {
         var result = await RequestAsync(HerdrMethods.SessionSnapshot, EmptyParams, ct).ConfigureAwait(false);
@@ -55,12 +103,12 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
     }
 
     /// <summary>Eine Anfrage, eine Verbindung. Liefert das <c>result</c>-Objekt.</summary>
-    public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct)
+    public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, TimeSpan? timeoutOverride = null)
     {
-        HerdrMethods.EnsureAllowed(method);
+        HerdrMethods.EnsureAllowed(method, parameters, Policy);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(requestTimeout);
+        timeout.CancelAfter(timeoutOverride ?? requestTimeout);
         try
         {
             await using var stream = await transport.ConnectAsync(timeout.Token).ConfigureAwait(false);

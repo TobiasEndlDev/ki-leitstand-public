@@ -6,7 +6,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>herdr-ha-bridge</AssemblyName>
     <RootNamespace>HerdrBridge</RootNamespace>
-    <Version>0.3.0</Version>
+    <Version>0.4.0</Version>
     <InvariantGlobalization>true</InvariantGlobalization>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
   </PropertyGroup>
@@ -19,5 +19,9 @@
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.14" />
     <PackageReference Include="MQTTnet" Version="4.3.7.1207" />
     <PackageReference Include="YamlDotNet" Version="18.1.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\HerdrBridge.Approval\HerdrBridge.Approval.csproj" />
   </ItemGroup>
 </Project>

@@ -1,8 +1,10 @@
 namespace HerdrBridge.Herdr;
 
 /// <summary>
-/// Allowlist der Herdr-Methoden (Phase 3: nur lesend). Jeder andere Methodenname wirft
-/// <see cref="HerdrMethodNotAllowedException"/>, bevor etwas an Herdr gesendet wird.
+/// Allowlist der Herdr-Methoden. Lesend (Phase 3): sieben Methoden ohne Argumentprüfung.
+/// Schreibend (Phase 4, mqtt-v1 §14.5): vier Methoden, jeweils mit fester Argumentprüfung gegen die
+/// <see cref="MutationPolicy"/> (aus jobs.yaml). Alles andere wirft <see cref="HerdrMethodNotAllowedException"/>,
+/// bevor etwas an Herdr gesendet wird.
 /// </summary>
 public static class HerdrMethods
 {
@@ -14,11 +16,26 @@ public static class HerdrMethods
     public const string PaneList = "pane.list";
     public const string PaneGet = "pane.get";
 
+    public const string AgentSendKeys = "agent.send_keys";
+    public const string AgentPrompt = "agent.prompt";
+    public const string PaneSplit = "pane.split";
+    public const string AgentStart = "agent.start";
+
+    /// <summary>Lesend, aber nur geprüft: source visible, ≤ 40 Zeilen (approval-v1 §10.1, Vertrauensdialog).</summary>
+    public const string AgentRead = "agent.read";
+    public const int AgentReadMaxLines = 40;
+
     public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal)
     {
         SessionSnapshot, EventsSubscribe, AgentList, AgentGet, WorkspaceList, PaneList, PaneGet,
     };
 
+    public static readonly IReadOnlySet<string> Mutating = new HashSet<string>(StringComparer.Ordinal)
+    {
+        AgentSendKeys, AgentPrompt, PaneSplit, AgentStart, AgentRead,
+    };
+
+    /// <summary>Nur lesende Methoden (Phase-3-Pfad).</summary>
     public static void EnsureAllowed(string method)
     {
         if (!Allowed.Contains(method))
@@ -26,4 +43,56 @@ public static class HerdrMethods
             throw new HerdrMethodNotAllowedException(method);
         }
     }
+
+    /// <summary>Lesend ohne Prüfung, schreibend nur mit passenden Argumenten.</summary>
+    public static void EnsureAllowed(string method, object parameters, MutationPolicy policy)
+    {
+        if (Allowed.Contains(method))
+        {
+            return;
+        }
+
+        if (!Mutating.Contains(method) || parameters is not IReadOnlyDictionary<string, object?> p)
+        {
+            throw new HerdrMethodNotAllowedException(method);
+        }
+
+        var ok = method switch
+        {
+            AgentSendKeys => Keys(p, "target", "keys") && NonEmpty(p, "target")
+                && p["keys"] is string[] { Length: 1 } keys && keys[0] == "esc",
+            AgentPrompt => Keys(p, "target", "text") && NonEmpty(p, "target")
+                && p["text"] is string text && policy.Prompts.Contains(text),
+            PaneSplit => Keys(p, "workspace_id", "direction", "focus", "cwd") && NonEmpty(p, "workspace_id")
+                && p["direction"] is "right" && p["focus"] is false
+                && p["cwd"] is string cwd && policy.Workdirs.Contains(cwd),
+            AgentStart => Keys(p, "name", "kind", "pane_id", "args", "timeout_ms") && NonEmpty(p, "pane_id")
+                && p["name"] is string name && p["kind"] is string kind && p["args"] is string[] args
+                && p["timeout_ms"] is long
+                && policy.Starts.Any(s => s.Name == name && s.Kind == kind && s.Args.SequenceEqual(args, StringComparer.Ordinal)),
+            AgentRead => Keys(p, "target", "source", "lines") && NonEmpty(p, "target") && p["source"] is "visible"
+                && p["lines"] is long lines && lines is > 0 and <= AgentReadMaxLines,
+            _ => false,
+        };
+
+        if (!ok)
+        {
+            throw new HerdrMethodNotAllowedException(method + " (Argumente nicht erlaubt)");
+        }
+    }
+
+    private static bool Keys(IReadOnlyDictionary<string, object?> p, params string[] keys) =>
+        p.Count == keys.Length && keys.All(p.ContainsKey);
+
+    private static bool NonEmpty(IReadOnlyDictionary<string, object?> p, string key) =>
+        p[key] is string s && s.Length is > 0 and <= 64;
+}
+
+/// <summary>Erlaubte Starts: Agentenname, Art und Argumente genau wie in jobs.yaml.</summary>
+public sealed record AgentStartSpec(string Name, string Kind, IReadOnlyList<string> Args);
+
+/// <summary>Was schreibende Herdr-Aufrufe dürfen – abgeleitet aus jobs.yaml (leer = nur lesend).</summary>
+public sealed record MutationPolicy(IReadOnlySet<string> Prompts, IReadOnlySet<string> Workdirs, IReadOnlyList<AgentStartSpec> Starts)
+{
+    public static readonly MutationPolicy ReadOnly = new(new HashSet<string>(), new HashSet<string>(), []);
 }

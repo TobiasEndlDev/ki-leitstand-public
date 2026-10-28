@@ -73,7 +73,7 @@ public class StrataEvaluatorTests
     }
 
     [Fact]
-    public async Task HealthNotLoaded_IsLoading()
+    public async Task HealthNotLoaded_LaunchReady_IsResting()
     {
         var p = new FakeStrataProbe
         {
@@ -81,7 +81,7 @@ public class StrataEvaluatorTests
             Status = FakeStrataProbe.Launch(Ready),
         };
         var s = await Eval(p);
-        Assert.Equal(LocalAiStatus.Loading, s.Status);
+        Assert.Equal(LocalAiStatus.Resting, s.Status); // mqtt-v1 §14.2
         Assert.Equal(65536, s.MaxContext);
         Assert.Null(s.Queued);
     }

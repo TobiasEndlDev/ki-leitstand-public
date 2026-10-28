@@ -20,7 +20,7 @@ public sealed record BridgeInfo(
     DateTimeOffset? LastResync,
     string? LastResyncReason)
 {
-    public string ToJson(string bridgeVersion, DateTimeOffset ts) => Json.Write(w =>
+    public string ToJson(string bridgeVersion, DateTimeOffset ts, long? clockSkewSeconds = null) => Json.Write(w =>
     {
         w.WriteStartObject();
         w.WriteNumber("v", 1);
@@ -31,6 +31,7 @@ public sealed record BridgeInfo(
         w.WriteNumber("herdr_protocol_expected", HerdrProtocolExpected);
         w.WriteNullableString("last_resync", Iso.Format(LastResync));
         w.WriteNullableString("last_resync_reason", LastResyncReason);
+        w.WriteNullableNumber("clock_skew_s", clockSkewSeconds);
         w.WriteEndObject();
     });
 }
@@ -55,6 +56,13 @@ public sealed class BridgeHub
     private bool _agentsDirty;
     private string? _agentsFingerprint;
     private DateTimeOffset _agentsLastPublish = DateTimeOffset.MinValue;
+
+    // Phase 4
+    private long? _clockSkew;
+    private readonly Dictionary<string, string> _retainedStates = new(StringComparer.Ordinal);
+    private readonly List<string> _retainedOrder = [];
+    private readonly Dictionary<string, string> _publishedDiscovery = new(StringComparer.Ordinal);
+    private IReadOnlyList<Discovery.JobOption> _jobOptions = [];
 
     public BridgeHub(TimeProvider time, AgentsConfig config, uint expectedProtocol, string bridgeVersion, ILogger<BridgeHub> logger)
     {
@@ -139,7 +147,7 @@ public sealed class BridgeHub
             }
 
             _info = info;
-            await TryPublishLockedAsync(Topics.Info, info.ToJson(BridgeVersion, _time.GetUtcNow()), true, ct).ConfigureAwait(false);
+            await TryPublishLockedAsync(Topics.Info, info.ToJson(BridgeVersion, _time.GetUtcNow(), _clockSkew), true, ct).ConfigureAwait(false);
         }
         finally
         {
@@ -170,6 +178,120 @@ public sealed class BridgeHub
         Volatile.Write(ref _agents, agents);
         Volatile.Write(ref _agentsDirty, true);
         _agentsSignal.Release();
+        AgentsChanged?.Invoke(agents);
+    }
+
+    /// <summary>Zuletzt bekannter Agenten-Stand (mit Herdr-Pane-ID) oder null vor dem ersten Abgleich.</summary>
+    public IReadOnlyList<AgentView>? CurrentAgents => Volatile.Read(ref _agents);
+
+    /// <summary>Jede Änderung des Agenten-Stands (aus Ereignissen oder Abgleich). Nicht blockieren.</summary>
+    public event Action<IReadOnlyList<AgentView>>? AgentsChanged;
+
+    /// <summary>
+    /// Weiterer retained Zustand (Phase 4: <c>herdr/state/approvals</c>, <c>herdr/state/jobs</c>). Wird bei jedem
+    /// Verbinden mit veröffentlicht. <paramref name="onlyIfChanged"/>: gleiche Nutzlast nicht erneut senden.
+    /// </summary>
+    public async Task SetRetainedStateAsync(string topic, string payload, CancellationToken ct, bool onlyIfChanged = false)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (onlyIfChanged && _retainedStates.TryGetValue(topic, out var old) && old == payload)
+            {
+                return;
+            }
+
+            if (!_retainedStates.ContainsKey(topic))
+            {
+                _retainedOrder.Add(topic);
+            }
+
+            _retainedStates[topic] = payload;
+            await TryPublishLockedAsync(topic, payload, true, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Nicht-retained Nachricht ohne Agenten-Vorlauf (z. B. <c>herdr/cmd_result/…</c>).</summary>
+    public async Task PublishTransientAsync(string topic, string payload, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (!await TryPublishLockedAsync(topic, payload, false, ct).ConfigureAwait(false))
+            {
+                _logger.LogInformation("Nachricht {Topic} verworfen: kein Broker verbunden", topic);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Job-Optionen für <c>select.agents_job</c>/<c>button.agents_job_run</c>; Discovery bei Änderung neu.</summary>
+    public async Task SetJobOptionsAsync(IReadOnlyList<Discovery.JobOption> jobs, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _jobOptions = jobs;
+            if (_sink is { } sink)
+            {
+                await PublishDiscoveryLockedAsync(sink, onlyChanged: true, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    /// <summary>Uhrenversatz Bridge − HA (§14.2); <c>herdr/bridge/info</c> nur bei Änderung neu.</summary>
+    public async Task SetClockSkewAsync(long seconds, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            if (_clockSkew == seconds)
+            {
+                return;
+            }
+
+            var crossed = _clockSkew is null || (Math.Abs(_clockSkew.Value) > 30) != (Math.Abs(seconds) > 30);
+            _clockSkew = seconds;
+            if (Math.Abs(seconds) > 30 && crossed)
+            {
+                _logger.LogWarning("Uhrenversatz zu HA {Seconds} s (> 30 s): Zeitdienst auf PC bzw. HA prüfen", seconds);
+            }
+
+            await TryPublishLockedAsync(Topics.Info, _info.ToJson(BridgeVersion, _time.GetUtcNow(), _clockSkew), true, ct)
+                .ConfigureAwait(false);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public long? ClockSkew => _clockSkew;
+
+    private async Task PublishDiscoveryLockedAsync(IMqttSink sink, bool onlyChanged, CancellationToken ct)
+    {
+        var agentIds = (_agents ?? []).Select(a => a.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
+        foreach (var entity in Discovery.All(BridgeVersion, new Discovery.Options(agentIds, _jobOptions)))
+        {
+            if (onlyChanged && _publishedDiscovery.TryGetValue(entity.Topic, out var old) && old == entity.Payload)
+            {
+                continue;
+            }
+
+            await sink.PublishAsync(entity.Topic, entity.Payload, true, ct).ConfigureAwait(false);
+            _publishedDiscovery[entity.Topic] = entity.Payload;
+        }
     }
 
     /// <summary>Sofort senden (Abgleich: vor <c>herdr/bridge/herdr = online</c>).</summary>
@@ -185,6 +307,8 @@ public sealed class BridgeHub
         {
             _gate.Release();
         }
+
+        AgentsChanged?.Invoke(agents);
     }
 
     /// <summary>Nicht-retained Ereignis. Ohne Verbindung verfällt es (Zustand bleibt maßgeblich).</summary>
@@ -302,13 +426,10 @@ public sealed class BridgeHub
     private async Task PublishAllLockedAsync(IMqttSink sink, CancellationToken ct)
     {
         var now = _time.GetUtcNow();
-        foreach (var entity in Discovery.All(BridgeVersion))
-        {
-            await sink.PublishAsync(entity.Topic, entity.Payload, true, ct).ConfigureAwait(false);
-        }
+        await PublishDiscoveryLockedAsync(sink, onlyChanged: false, ct).ConfigureAwait(false);
 
         await sink.PublishAsync(Topics.HerdrLink, _herdrOnline ? Topics.Online : Topics.Offline, true, ct).ConfigureAwait(false);
-        await sink.PublishAsync(Topics.Info, _info.ToJson(BridgeVersion, now), true, ct).ConfigureAwait(false);
+        await sink.PublishAsync(Topics.Info, _info.ToJson(BridgeVersion, now, _clockSkew), true, ct).ConfigureAwait(false);
         await sink.PublishAsync(Topics.StateLocalAi, _localAi.ToJson(now), true, ct).ConfigureAwait(false);
         if (_agents is { } agents)
         {
@@ -317,6 +438,11 @@ public sealed class BridgeHub
             _agentsFingerprint = AgentPayloads.BuildState(agents, _config.MaxAgents, DateTimeOffset.UnixEpoch);
             _agentsLastPublish = now;
             _agentsDirty = false;
+        }
+
+        foreach (var topic in _retainedOrder)
+        {
+            await sink.PublishAsync(topic, _retainedStates[topic], true, ct).ConfigureAwait(false);
         }
 
         await sink.PublishAsync(Topics.Availability, Topics.Online, true, ct).ConfigureAwait(false);
@@ -329,6 +455,12 @@ public sealed class BridgeHub
             // Noch kein Abgleich: nichts senden (nie leere Zählwerte als 0 ausgeben).
             _agentsLastPublish = _time.GetUtcNow();
             return;
+        }
+
+        if (_sink is { } discoverySink)
+        {
+            // Agenten-Optionen von select.agents_target: Discovery nur bei Änderung neu (§14.3).
+            await PublishDiscoveryLockedAsync(discoverySink, onlyChanged: true, ct).ConfigureAwait(false);
         }
 
         _agentsDirty = false;

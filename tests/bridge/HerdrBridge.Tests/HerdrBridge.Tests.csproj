@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\..\bridge\src\HerdrBridge\HerdrBridge.csproj" />
+    <ProjectReference Include="..\..\..\bridge\src\HerdrApprove\HerdrApprove.csproj" />
   </ItemGroup>
 
   <ItemGroup>

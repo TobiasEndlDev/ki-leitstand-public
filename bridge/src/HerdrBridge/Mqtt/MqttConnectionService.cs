@@ -18,7 +18,8 @@ public sealed class MqttConnectionService(
     BridgeHub hub,
     ISecretSource secrets,
     TimeProvider time,
-    ILogger<MqttConnectionService> logger) : BackgroundService
+    ILogger<MqttConnectionService> logger,
+    Commands.CommandDispatcher? commands = null) : BackgroundService
 {
     private static readonly TimeSpan MissingPasswordLogInterval = TimeSpan.FromMinutes(10);
     private DateTimeOffset _lastMissingPasswordLog = DateTimeOffset.MinValue;
@@ -92,6 +93,12 @@ public sealed class MqttConnectionService(
             {
                 haStatus.Writer.TryWrite(e.ApplicationMessage.ConvertPayloadToString() ?? "");
             }
+            else if (commands is not null && e.ApplicationMessage.Topic.StartsWith(Topics.CommandPrefix, StringComparison.Ordinal))
+            {
+                // Retain-Flag mitgeben: retained Kommandos verwirft der Prozessor (§14.1).
+                commands.Enqueue(new Commands.IncomingCommand(e.ApplicationMessage.Topic, e.ApplicationMessage.PayloadSegment.ToArray(),
+                    e.ApplicationMessage.Retain));
+            }
 
             return Task.CompletedTask;
         };
@@ -125,6 +132,7 @@ public sealed class MqttConnectionService(
             await client.SubscribeAsync(
                 new MqttClientSubscribeOptionsBuilder()
                     .WithTopicFilter(f => f.WithTopic(Topics.HomeAssistantStatus).WithAtLeastOnceQoS())
+                    .WithTopicFilter(f => f.WithTopic(Topics.CommandFilter).WithAtLeastOnceQoS())
                     .Build(),
                 ct).ConfigureAwait(false);
             Published?.Invoke();

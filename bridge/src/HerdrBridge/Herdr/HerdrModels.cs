@@ -102,4 +102,4 @@ public sealed class HerdrApiException(string code, string message) : HerdrExcept
 
 /// <summary>Aufruf einer Methode außerhalb der Allowlist.</summary>
 public sealed class HerdrMethodNotAllowedException(string method)
-    : InvalidOperationException($"Herdr-Methode '{method}' ist nicht erlaubt (nur lesend, Phase 3)");
+    : InvalidOperationException($"Herdr-Methode '{method}' ist nicht erlaubt (Allowlist mqtt-v1 §14.5)");

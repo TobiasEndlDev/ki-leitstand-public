@@ -1,5 +1,9 @@
 using System.Reflection;
 using HerdrBridge.Agents;
+using HerdrBridge.Approvals;
+using HerdrBridge.Audit;
+using HerdrBridge.Commands;
+using HerdrBridge.Jobs;
 using HerdrBridge.Config;
 using HerdrBridge.Herdr;
 using HerdrBridge.Logging;
@@ -27,7 +31,19 @@ public static class Program
         BridgeConfig config;
         try
         {
+            // Ausdrücklich angegebene Konfiguration muss existieren (sonst liefe die Bridge still mit Standardwerten).
+            if (ArgValue(args, "--config") is not null && !File.Exists(configPath))
+            {
+                throw new InvalidDataException($"Konfigurationsdatei nicht gefunden: {configPath}");
+            }
+
             config = File.Exists(configPath) ? BridgeConfig.Load(configPath) : new BridgeConfig();
+
+            // Kommandos aus Datei nur im Dry-Run und nur mit ausdrücklich gesetztem Herdr-Socket (nie implizit die Arbeits-Session).
+            if (ArgValue(args, "--command-file") is not null && (!dryRun || string.IsNullOrWhiteSpace(config.Herdr.SocketPath)))
+            {
+                throw new InvalidDataException("--command-file nur mit --dry-run und gesetztem herdr.socket_path");
+            }
             if (!dryRun && string.IsNullOrWhiteSpace(config.Mqtt.Host))
             {
                 throw new InvalidDataException($"mqtt.host fehlt (Konfiguration: {configPath})");
@@ -53,7 +69,7 @@ public static class Program
             console && !dryRun,
             level));
 
-        AddBridgeServices(builder.Services, config, version, dryRun);
+        AddBridgeServices(builder.Services, config, version, dryRun, ArgValue(args, "--command-file"));
 
         using var host = builder.Build();
         var logger = host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HerdrBridge");
@@ -66,7 +82,8 @@ public static class Program
         return 0;
     }
 
-    public static void AddBridgeServices(IServiceCollection services, BridgeConfig config, string version, bool dryRun)
+    public static void AddBridgeServices(IServiceCollection services, BridgeConfig config, string version, bool dryRun,
+        string? commandFile = null)
     {
         services.AddSingleton(config);
         services.AddSingleton(config.Mqtt);
@@ -86,12 +103,35 @@ public static class Program
             TimeSpan.FromSeconds(config.Herdr.RequestTimeoutSeconds)));
         services.AddSingleton<AgentTracker>();
         services.AddSingleton<IStrataProbe>(_ => new StrataProbe(config.Strata));
+        services.AddSingleton<IStrataControl>(_ => new StrataControl(config.Strata));
+        services.AddSingleton<IAuditLog>(sp => new JsonlAuditLog(config.Audit.ResolvedDirectory, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new RequestIdStore(sp.GetRequiredService<TimeProvider>(), file: config.State.RequestIdsFile));
+        services.AddSingleton(sp => new ApprovalStore(sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<BridgeHub>(),
+            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ApprovalService>>(),
+            herdrSocketPath: NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath).Path));
+        services.AddSingleton<IJobSource>(sp => new FileJobSource(config.Jobs.ResolvedPath, sp.GetRequiredService<ILogger<FileJobSource>>()));
+        services.AddSingleton<JobService>();
+        services.AddSingleton<StrataMonitor>();
+        services.AddSingleton(sp =>
+        {
+            var processor = ActivatorUtilities.CreateInstance<CommandProcessor>(sp);
+            var monitor = sp.GetRequiredService<StrataMonitor>();
+            processor.RefreshLocalAi = async ct => await monitor.CheckOnceAsync(ct).ConfigureAwait(false);
+            return processor;
+        });
+        services.AddSingleton<CommandDispatcher>();
 
         // Reihenfolge der Dienste: zuerst die MQTT-Seite (hängt den Sink an), dann die Quellen.
         if (dryRun)
         {
             services.AddSingleton<DryRunSink>();
             services.AddHostedService<DryRunService>();
+            if (commandFile is not null)
+            {
+                services.AddHostedService(sp => new DryRunCommandFeeder(commandFile, sp.GetRequiredService<CommandDispatcher>(),
+                    sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<DryRunCommandFeeder>>()));
+            }
         }
         else
         {
@@ -100,7 +140,10 @@ public static class Program
 
         services.AddHostedService<AgentsPublisher>();
         services.AddHostedService<HerdrMonitor>();
-        services.AddHostedService<StrataMonitor>();
+        services.AddHostedService(sp => sp.GetRequiredService<StrataMonitor>());
+        services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
+        services.AddHostedService(sp => sp.GetRequiredService<JobService>());
+        services.AddHostedService(sp => sp.GetRequiredService<CommandDispatcher>());
     }
 
     private static string? ArgValue(string[] args, string name)
