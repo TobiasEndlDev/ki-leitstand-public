@@ -21,6 +21,10 @@ public static class HerdrMethods
     public const string PaneSplit = "pane.split";
     public const string AgentStart = "agent.start";
 
+    /// <summary>Lesend, aber nur geprüft: source visible, ≤ 40 Zeilen (approval-v1 §10.1, Vertrauensdialog).</summary>
+    public const string AgentRead = "agent.read";
+    public const int AgentReadMaxLines = 40;
+
     public static readonly IReadOnlySet<string> Allowed = new HashSet<string>(StringComparer.Ordinal)
     {
         SessionSnapshot, EventsSubscribe, AgentList, AgentGet, WorkspaceList, PaneList, PaneGet,
@@ -28,7 +32,7 @@ public static class HerdrMethods
 
     public static readonly IReadOnlySet<string> Mutating = new HashSet<string>(StringComparer.Ordinal)
     {
-        AgentSendKeys, AgentPrompt, PaneSplit, AgentStart,
+        AgentSendKeys, AgentPrompt, PaneSplit, AgentStart, AgentRead,
     };
 
     /// <summary>Nur lesende Methoden (Phase-3-Pfad).</summary>
@@ -66,6 +70,8 @@ public static class HerdrMethods
                 && p["name"] is string name && p["kind"] is string kind && p["args"] is string[] args
                 && p["timeout_ms"] is long
                 && policy.Starts.Any(s => s.Name == name && s.Kind == kind && s.Args.SequenceEqual(args, StringComparer.Ordinal)),
+            AgentRead => Keys(p, "target", "source", "lines") && NonEmpty(p, "target") && p["source"] is "visible"
+                && p["lines"] is long lines && lines is > 0 and <= AgentReadMaxLines,
             _ => false,
         };
 

@@ -105,9 +105,11 @@ public static class Program
         services.AddSingleton<IStrataProbe>(_ => new StrataProbe(config.Strata));
         services.AddSingleton<IStrataControl>(_ => new StrataControl(config.Strata));
         services.AddSingleton<IAuditLog>(sp => new JsonlAuditLog(config.Audit.ResolvedDirectory, sp.GetRequiredService<TimeProvider>()));
+        services.AddSingleton(sp => new RequestIdStore(sp.GetRequiredService<TimeProvider>(), file: config.State.RequestIdsFile));
         services.AddSingleton(sp => new ApprovalStore(sp.GetRequiredService<TimeProvider>()));
         services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<BridgeHub>(),
-            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ApprovalService>>()));
+            sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ApprovalService>>(),
+            herdrSocketPath: NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath).Path));
         services.AddSingleton<IJobSource>(sp => new FileJobSource(config.Jobs.ResolvedPath, sp.GetRequiredService<ILogger<FileJobSource>>()));
         services.AddSingleton<JobService>();
         services.AddSingleton<StrataMonitor>();

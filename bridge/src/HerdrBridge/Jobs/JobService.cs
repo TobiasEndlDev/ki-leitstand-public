@@ -297,6 +297,13 @@ public sealed class JobService(
                 return CmdOutcome.Fail(CmdReasons.JobPrecondition, $"Agent {status.ToWire()}, Prompt nicht gesendet");
             }
 
+            // approval-v1 §10.1: Herdr meldet beim Vertrauensdialog „bereit“; ein Prompt würde „No, exit“ wählen.
+            if (IsTrustDialog(await client.ReadVisibleAsync(paneId, ct).ConfigureAwait(false)))
+            {
+                logger.LogWarning("Auftrag {Job}: Vertrauensdialog im Arbeitsordner erkannt, Prompt nicht gesendet", job.Id);
+                return CmdOutcome.Reject(CmdReasons.JobPrecondition, "Ordner nicht vertraut");
+            }
+
             await client.PromptAsync(paneId, job.Prompt, ct).ConfigureAwait(false);
             logger.LogInformation("Auftrag {Job}: Prompt an {Pane} gesendet", job.Id, paneId);
             await PublishStateAsync(ct).ConfigureAwait(false);
@@ -315,6 +322,17 @@ public sealed class JobService(
         {
             Volatile.Write(ref _running, 0);
         }
+    }
+
+    /// <summary>
+    /// Vertrauensdialog von Claude Code („Do you trust the files in this folder?“ / „Yes, I trust this folder“).
+    /// Leerraum wird zusammengefasst, weil schmale Panes jedes Wort umbrechen.
+    /// </summary>
+    public static bool IsTrustDialog(string screen)
+    {
+        var flat = string.Join(' ', screen.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).ToLowerInvariant();
+        return flat.Contains("trust this folder", StringComparison.Ordinal)
+            || flat.Contains("trust the files in this folder", StringComparison.Ordinal);
     }
 
     private async Task<AgentState> WaitForIdleAsync(string paneId, CancellationToken ct)

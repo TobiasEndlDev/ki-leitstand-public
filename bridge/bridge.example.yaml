@@ -58,3 +58,7 @@ jobs:
 audit:
   # leer = %LOCALAPPDATA%\herdr-ha-bridge\audit (audit-JJJJ-MM.jsonl, approval-v1 §8)
   directory:
+
+state:
+  # leer = %LOCALAPPDATA%\herdr-ha-bridge\state (request_ids 24 h, übersteht Neustarts; approval-v1 §10.8)
+  directory:

@@ -419,7 +419,7 @@ public class CommandTests : IAsyncLifetime
         var outcome = await _h.SendAsync(_h.Cmd("job_run", new() { ["job_id"] = "job_a" }, rid));
         Assert.Equal("ok", outcome!.Result);
         var calls = _h.Herdr.Calls.ToArray();
-        Assert.Equal(["pane.split", "agent.start", "agent.prompt"], calls.Select(c => c.Method).ToArray());
+        Assert.Equal(["pane.split", "agent.start", "agent.read", "agent.prompt"], calls.Select(c => c.Method).ToArray());
         var split = JsonDocument.Parse(calls[0].Params).RootElement;
         Assert.Equal("w4", split.GetProperty("workspace_id").GetString());
         Assert.False(split.GetProperty("focus").GetBoolean());
@@ -428,7 +428,7 @@ public class CommandTests : IAsyncLifetime
         Assert.Equal("job-a", start.GetProperty("name").GetString());
         Assert.Equal("claude", start.GetProperty("kind").GetString());
         Assert.Equal(["--permission-mode", "auto"], start.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray());
-        Assert.Equal("Auftrag A\nZeile 2", JsonDocument.Parse(calls[2].Params).RootElement.GetProperty("text").GetString());
+        Assert.Equal("Auftrag A\nZeile 2", JsonDocument.Parse(calls[3].Params).RootElement.GetProperty("text").GetString());
     }
 
     [Fact]

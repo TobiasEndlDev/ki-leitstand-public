@@ -254,7 +254,7 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
                     keepOpen = true;
                     return;
 
-                case "agent.send_keys" or "agent.prompt" or "pane.split" or "agent.start":
+                case "agent.send_keys" or "agent.prompt" or "pane.split" or "agent.start" or "agent.read":
                     Calls.Enqueue((method, parameters.GetRawText()));
                     response = HandleMutation(id, method, parameters);
                     break;
@@ -285,6 +285,9 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
 
     /// <summary>Schreibende Aufrufe mit Parametern (Phase 4).</summary>
     public ConcurrentQueue<(string Method, string Params)> Calls { get; } = new();
+
+    /// <summary>Antwort auf agent.read (sichtbarer Bildschirm).</summary>
+    public string VisibleText { get; set; } = "Claude Code\n> \n? for shortcuts";
 
     /// <summary>Status, den ein per agent.start gestarteter Agent bekommt.</summary>
     public string StartedAgentStatus { get; set; } = "idle";
@@ -330,6 +333,12 @@ internal sealed class FakeHerdrServer : IAsyncDisposable
                     _snapshot["agents"]!.AsArray().Add(agent);
                     return "{\"id\":\"" + id + "\",\"result\":{\"type\":\"agent_started\",\"agent\":" + agent.ToJsonString() + ",\"argv\":[]}}";
                 }
+
+                case "agent.read":
+                    return "{\"id\":\"" + id + "\",\"result\":{\"type\":\"pane_read\",\"read\":" + JsonSerializer.Serialize(new
+                    {
+                        pane_id = p.GetProperty("target").GetString(), source = "visible", format = "text", text = VisibleText, truncated = false,
+                    }) + "}}";
 
                 default: // agent.prompt
                 {

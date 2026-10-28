@@ -13,6 +13,7 @@ public sealed class BridgeConfig
     public LoggingConfig Logging { get; set; } = new();
     public JobsConfig Jobs { get; set; } = new();
     public AuditConfig Audit { get; set; } = new();
+    public StateConfig State { get; set; } = new();
 
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
@@ -133,6 +134,16 @@ public sealed class JobsConfig
     public string ResolvedPath => string.IsNullOrWhiteSpace(Path)
         ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "jobs.yaml")
         : Environment.ExpandEnvironmentVariables(Path);
+}
+
+public sealed class StateConfig
+{
+    /// <summary>Leer → %LOCALAPPDATA%herdr-ha-bridgestate (request_ids 24 h, approval-v1 §10.8).</summary>
+    public string? Directory { get; set; }
+
+    public string RequestIdsFile => string.IsNullOrWhiteSpace(Directory)
+        ? Commands.RequestIdStore.DefaultFile
+        : System.IO.Path.Combine(Environment.ExpandEnvironmentVariables(Directory), "request-ids.txt");
 }
 
 public sealed class AuditConfig

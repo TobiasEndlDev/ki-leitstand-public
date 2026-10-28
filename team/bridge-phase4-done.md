@@ -124,3 +124,26 @@ Wirkt in neu gestarteten Claude-Code-Sitzungen. Das Skript warnt bei weiteren Pe
 ### Lokaler Test ohne Broker
 
 `herdr-ha-bridge.exe --dry-run --config <yaml mit herdr.socket_path einer Test-Session> --command-file <datei>`; Zeilen `herdr/cmd/<aktion> <json>` anhängen.
+
+## 8. Nachtrag 2 – Antworten Q-1 bis Q-8 (approval-v1 v1.0.1 §10, mqtt-v1 §14.5 mit `agent.read`)
+
+Grundlage: `team/bridge-phase4-answers-2.md`. Vorher `git merge main`.
+
+| # | Umsetzung |
+|---|---|
+| Q-1 | `agent.read` in der Allowlist nur mit genau `{target, source:"visible", lines:1..40}` (nicht im ungeprüften Lese-Pfad). Nach `agent.start` und dem Warten auf idle liest die Bridge den sichtbaren Bildschirm (Inhalt wird nie geloggt). Enthält er – nach Zusammenfassen allen Leerraums, weil schmale Panes jedes Wort umbrechen – „trust this folder“ bzw. „trust the files in this folder“, sendet sie nichts und antwortet `rejected job_precondition`, detail „Ordner nicht vertraut“. Test mit dem Bildschirm aus dem Live-Befund. Die Pane mit dem Dialog bleibt stehen (die Bridge schließt keine Panes) |
+| Q-2 | Hochrisiko-Hinweis → `terminal`, wenn der Agent nach dem Hinweis `blocked` verlässt **oder** nach dem Hinweis `working` meldet (`since` ≥ Hinweis und `since_exact`; ein schon vorher laufendes `working` zählt nicht). Sonst `expired` nach 30 min |
+| Q-3 | 1/s je Aktion; `local_ai_mode` zusätzlich höchstens 1 je 30 s → sonst `rate_limited` |
+| Q-4–Q-6 | bereits so umgesetzt, keine Änderung |
+| Q-7 | Hook sendet `herdr_socket_path` (aus `HERDR_SOCKET_PATH`). Die Bridge vergleicht mit ihrem aufgelösten Socket (Pfad normalisiert, Groß/Klein egal). Weicht er ab oder fehlt er → `no_decision`, reason `other_session` (Audit). Hochrisiko-Hinweise aus anderer Session erscheinen ohne Agent-Zuordnung (`id: null`). Geprüft: `HERDR_SOCKET_PATH` in Panes der Session `default` = `%APPDATA%\herdr\herdr.sock` = Standardpfad der Bridge |
+| Q-8 | request_ids dauerhaft in `%LOCALAPPDATA%\herdr-ha-bridge\state\request-ids.txt` (konfigurierbar `state.directory`): je neue ID eine Zeile `<unix-sekunden> <request_id>`, beim Start geladen (älter als 24 h und kaputte Zeilen verworfen, Datei verdichtet), Verdichtung auch im Betrieb. Offene Freigaben bleiben nur im Speicher |
+| `--config` | bestätigt: Fehlt die angegebene Datei, **startet die Bridge nicht** (Meldung „Konfigurationsdatei nicht gefunden“, Exit 2). Ebenso Exit 2 bei `--command-file` ohne `--dry-run` oder ohne `herdr.socket_path`. Beides als automatisierter Test über `Program.Main` |
+
+Tests (nur Fakes, keine Live-Läufe in diesem Nachtrag): Dialog-Erkennung (Live-Bildschirm, englische Variante, normaler Bildschirm), Job mit Dialog → kein Prompt, Allowlist `agent.read` (5 verbotene Varianten), `terminal` bei `working` nach Hinweis und nicht bei vorherigem `working`, `local_ai_mode` 30 s, andere Session/fehlender Pfad → `no_decision`, gleicher Pfad in anderer Schreibweise → Freigabe, Hinweis ohne Agent, Hook sendet den Pfad, request_ids über Neustart inkl. 24-h-Grenze und kaputter Zeilen, Standardort, `--config`/`--command-file`.
+
+```
+dotnet build HerdrBridge.slnx   →   0 Warnung(en), 0 Fehler
+dotnet test  HerdrBridge.slnx   →   Bestanden! Fehler: 0, erfolgreich: 455, gesamt: 455 (3 Läufe stabil)
+```
+
+Für das Update gilt §7 unverändert. Neu angelegt wird beim ersten Kommando `%LOCALAPPDATA%\herdr-ha-bridge\state\`. Der Hook muss mit der Bridge zusammen aktualisiert werden (`-Update` macht beides): Ein alter Hook ohne `herdr_socket_path` bekäme von der neuen Bridge immer `no_decision`.

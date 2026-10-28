@@ -26,15 +26,19 @@ public sealed class CommandProcessor(
     HerdrClient herdr,
     IAuditLog audit,
     TimeProvider time,
-    ILogger<CommandProcessor> logger)
+    ILogger<CommandProcessor> logger,
+    RequestIdStore? requestIds = null)
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan MaxFuture = TimeSpan.FromSeconds(60);
 
-    private readonly RequestIdStore _requestIds = new(time);
+    private readonly RequestIdStore _requestIds = requestIds ?? new RequestIdStore(time);
 
     // approval-v1 §7: 1 Entscheidung/s (in ApprovalService). Für die übrigen Aktionen gilt dieselbe Grenze je Aktion.
     private readonly RateLimiter _limiter = new(time, TimeSpan.FromSeconds(1));
+
+    // approval-v1 §10.3: local_ai_mode zusätzlich höchstens 1 je 30 s (kein Hin- und Herschalten von Strata).
+    private readonly RateLimiter _localAiLimiter = new(time, TimeSpan.FromSeconds(30));
 
     /// <summary>Nach local_ai_mode: Strata sofort neu abfragen (gesetzt von <see cref="StrataMonitor"/>).</summary>
     public Func<CancellationToken, Task>? RefreshLocalAi { get; set; }
@@ -177,7 +181,7 @@ public sealed class CommandProcessor(
 
             default: // local_ai_mode
             {
-                if (!_limiter.TryAcquire(cmd.Action))
+                if (!_limiter.TryAcquire(cmd.Action) || !_localAiLimiter.TryAcquire(cmd.Action))
                 {
                     return CmdOutcome.Reject(CmdReasons.RateLimited);
                 }

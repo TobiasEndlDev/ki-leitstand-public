@@ -46,6 +46,18 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
             ["timeout_ms"] = (long)readiness.TotalMilliseconds,
         }, ct, readiness + TimeSpan.FromSeconds(10));
 
+    /// <summary>Sichtbarer Bildschirminhalt (≤ 40 Zeilen) – nur zur Erkennung des Vertrauensdialogs, nie geloggt.</summary>
+    public async Task<string> ReadVisibleAsync(string target, CancellationToken ct)
+    {
+        var result = await RequestAsync(HerdrMethods.AgentRead, new Dictionary<string, object?>
+        {
+            ["target"] = target, ["source"] = "visible", ["lines"] = (long)HerdrMethods.AgentReadMaxLines,
+        }, ct).ConfigureAwait(false);
+        return result.TryGetProperty("read", out var read) && read.TryGetProperty("text", out var text) && text.GetString() is { } s
+            ? s
+            : throw new HerdrProtocolException("agent.read ohne text");
+    }
+
     /// <summary>Prompt unverändert senden (ohne Warten).</summary>
     public Task PromptAsync(string target, string text, CancellationToken ct) =>
         RequestAsync(HerdrMethods.AgentPrompt, new Dictionary<string, object?> { ["target"] = target, ["text"] = text }, ct);

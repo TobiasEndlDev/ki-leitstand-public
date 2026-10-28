@@ -138,7 +138,7 @@ public static class ApprovalProtocol
 
     /// <summary>Anfrage Hook → Bridge als eine NDJSON-Zeile (ohne Zeilenumbruch).</summary>
     public static string BuildRequest(string kind, string? paneId, string? workspaceId, string? sessionId, string? toolUseId,
-        string toolName, JsonNode? toolInput, string? cwd)
+        string toolName, JsonNode? toolInput, string? cwd, string? herdrSocketPath = null)
     {
         var node = new JsonObject
         {
@@ -151,6 +151,7 @@ public static class ApprovalProtocol
             ["tool_name"] = toolName,
             ["tool_input"] = toolInput,
             ["cwd"] = cwd,
+            ["herdr_socket_path"] = herdrSocketPath,
         };
         return Serialize(node);
     }

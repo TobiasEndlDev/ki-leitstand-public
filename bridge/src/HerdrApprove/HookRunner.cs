@@ -65,7 +65,7 @@ public static partial class HookRunner
         var risk = RiskClassifier.Classify(toolName, toolInput, cwd, options.RiskEnvironment);
         var trimmed = toolInput is { } t ? ApprovalProtocol.TrimToolInput(t) : null;
         var request = (string kind) => ApprovalProtocol.BuildRequest(kind, paneId, workspaceId, Str(root, "session_id"),
-            Str(root, "tool_use_id"), toolName ?? "", trimmed, cwd);
+            Str(root, "tool_use_id"), toolName ?? "", trimmed, cwd, NullIfEmpty(options.GetEnv("HERDR_SOCKET_PATH")));
 
         if (risk.High)
         {

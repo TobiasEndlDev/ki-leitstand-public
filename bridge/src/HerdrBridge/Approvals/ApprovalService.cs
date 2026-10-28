@@ -27,12 +27,13 @@ public sealed class ApprovalService : BackgroundService
     private readonly TimeProvider _time;
     private readonly ILogger<ApprovalService> _logger;
     private readonly string _pipeName;
+    private readonly string? _herdrSocketPath;
     private readonly IRiskEnvironment _riskEnv;
     private readonly RateLimiter _decisionLimiter;
     private readonly SemaphoreSlim _instances = new(MaxServerInstances, MaxServerInstances);
 
     public ApprovalService(ApprovalStore store, BridgeHub hub, IAuditLog audit, TimeProvider time, ILogger<ApprovalService> logger,
-        string? pipeName = null, IRiskEnvironment? riskEnvironment = null)
+        string? pipeName = null, IRiskEnvironment? riskEnvironment = null, string? herdrSocketPath = null)
     {
         _store = store;
         _hub = hub;
@@ -40,6 +41,7 @@ public sealed class ApprovalService : BackgroundService
         _time = time;
         _logger = logger;
         _pipeName = pipeName ?? ApprovalProtocol.PipeName;
+        _herdrSocketPath = herdrSocketPath;
         _riskEnv = riskEnvironment ?? SystemRiskEnvironment.Instance;
         _decisionLimiter = new RateLimiter(time, TimeSpan.FromSeconds(1));
         _hub.AgentsChanged += OnAgentsChanged;
@@ -239,7 +241,9 @@ public sealed class ApprovalService : BackgroundService
             var cwd = r.GetStringOrNull("cwd");
             JsonElement? input = r.TryGetProperty("tool_input", out var ti) ? ti : null;
             var summary = ApprovalProtocol.BuildSummary(tool, input);
-            var agent = FindAgent(paneId);
+            // approval-v1 §10.7: Anfrage aus einer anderen Herdr-Session → keine Zuordnung, keine Freigabe.
+            var sameSession = SameSession(r.GetStringOrNull("herdr_socket_path"));
+            var agent = sameSession ? FindAgent(paneId) : null;
 
             if (kind == ApprovalProtocol.KindHighRisk)
             {
@@ -263,6 +267,14 @@ public sealed class ApprovalService : BackgroundService
             {
                 await PublishHighRiskAsync(agent, tool, summary, risk.Group!, ct).ConfigureAwait(false);
                 return ApprovalProtocol.BuildResponse(ApprovalProtocol.NoDecision, null, "high_risk");
+            }
+
+            if (!sameSession)
+            {
+                _logger.LogWarning("Freigabe-Anfrage aus anderer Herdr-Session abgelehnt");
+                _audit.Write(new AuditEntry(AuditEvents.ApprovalRequested, Tool: tool, Summary: summary, Outcome: ApprovalProtocol.NoDecision,
+                    Reason: "other_session"));
+                return ApprovalProtocol.BuildResponse(ApprovalProtocol.NoDecision, null, "other_session");
             }
 
             if (agent is null)
@@ -404,6 +416,34 @@ public sealed class ApprovalService : BackgroundService
         {
             _ = Task.Run(() => OnResolvedAsync(hint, CancellationToken.None));
         }
+    }
+
+    /// <summary>Socket-Pfad des Hooks (HERDR_SOCKET_PATH) gleich dem der Bridge? Ohne Vorgabe (nur Tests) immer true.</summary>
+    private bool SameSession(string? hookSocketPath)
+    {
+        if (_herdrSocketPath is null)
+        {
+            return true;
+        }
+
+        if (string.IsNullOrWhiteSpace(hookSocketPath))
+        {
+            return false;
+        }
+
+        static string Norm(string p)
+        {
+            try
+            {
+                return Path.GetFullPath(p.Trim().Replace('/', '\\')).TrimEnd('\\');
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+                return p.Trim();
+            }
+        }
+
+        return string.Equals(Norm(hookSocketPath), Norm(_herdrSocketPath), StringComparison.OrdinalIgnoreCase);
     }
 
     private AgentView? FindAgent(string? paneId)

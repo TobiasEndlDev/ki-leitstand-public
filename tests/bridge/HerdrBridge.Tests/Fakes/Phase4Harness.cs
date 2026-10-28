@@ -56,7 +56,7 @@ internal sealed class Phase4Harness : IAsyncDisposable
     public string WorkRoot { get; }
     public string PipeName { get; } = "herdr-approve-test-" + Guid.NewGuid().ToString("N");
 
-    public Phase4Harness(Func<string, IReadOnlyList<JobDefinition>>? jobs = null)
+    public Phase4Harness(Func<string, IReadOnlyList<JobDefinition>>? jobs = null, string? herdrSocketPath = null)
     {
         WorkRoot = Path.Combine(Path.GetTempPath(), "herdr-p4-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(WorkRoot);
@@ -64,7 +64,7 @@ internal sealed class Phase4Harness : IAsyncDisposable
         Hub = new BridgeHub(Time, new AgentsConfig(), 22, "0.4.0-test", NullLogger<BridgeHub>.Instance);
         Client = new HerdrClient(new FakeServerTransport(Herdr), TimeSpan.FromSeconds(5));
         Store = new ApprovalStore(Time);
-        Approvals = new ApprovalService(Store, Hub, Audit, Time, NullLogger<ApprovalService>.Instance, PipeName);
+        Approvals = new ApprovalService(Store, Hub, Audit, Time, NullLogger<ApprovalService>.Instance, PipeName, herdrSocketPath: herdrSocketPath);
         Jobs = new JobService(new StaticJobSource(jobs?.Invoke(WorkRoot) ?? DefaultJobs(WorkRoot)), Client, Hub, Time,
             NullLogger<JobService>.Instance) { PollInterval = TimeSpan.Zero };
         Processor = new CommandProcessor(Hub, Approvals, Jobs, Strata, Client, Audit, Time, NullLogger<CommandProcessor>.Instance);
@@ -133,10 +133,10 @@ internal sealed class Phase4Harness : IAsyncDisposable
     }
 
     /// <summary>Hook-Anfrage direkt an den Dienst (ohne Pipe); Task endet mit der Antwortzeile.</summary>
-    public Task<string> RequestApprovalAsync(string paneId = "w4:p1", string command = "npm test", Task? hookGone = null)
+    public Task<string> RequestApprovalAsync(string paneId = "w4:p1", string command = "npm test", Task? hookGone = null, string? socketPath = null)
     {
         var line = HerdrBridge.Approval.ApprovalProtocol.BuildRequest("approval", paneId, "w4", "s", "t", "Bash",
-            System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { command })), WorkRoot);
+            System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(new { command })), WorkRoot, socketPath);
         return Approvals.HandleRequestAsync(line, hookGone ?? new TaskCompletionSource().Task, CancellationToken.None);
     }
 

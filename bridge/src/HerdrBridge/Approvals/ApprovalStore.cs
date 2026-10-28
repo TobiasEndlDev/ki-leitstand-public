@@ -245,8 +245,12 @@ public sealed class ApprovalStore
                 if (agent.Status == AgentState.Blocked)
                 {
                     hint.SeenBlocked = true;
+                    continue;
                 }
-                else if (hint.SeenBlocked && ResolveLocked(hint, ApprovalOutcomes.Terminal, now))
+
+                // approval-v1 §10.2: blocked verlassen ODER nach dem Hinweis (neu) working gemeldet → am Terminal entschieden.
+                var workingAfterHint = agent.Status == AgentState.Working && agent.SinceExact && agent.Since >= hint.CreatedAt;
+                if ((hint.SeenBlocked || workingAfterHint) && ResolveLocked(hint, ApprovalOutcomes.Terminal, now))
                 {
                     resolved.Add(hint);
                 }
