@@ -128,7 +128,7 @@ Weitere Festlegungen im Rahmen des Vertrags: `default_entity_id` in voller Form 
 4. `done` konnte live nicht erzeugt werden (nur Replay/Unit).
 5. MQTT gegen den echten Broker: offen bis T5 (Benutzer `herdr_bridge` + ACL), Anleitung unten.
 6. Autostart-Skript ist nicht ausgeführt. Ob die Registrierung ohne Admin klappt, zeigt erst der erste Lauf (das Skript meldet einen Admin-Schritt klar, falls Windows ablehnt).
-7. Die Test-Session `bridgetest` läuft noch headless (nur für Experimente). Entfernen: `herdr session stop bridgetest`, dann `herdr session delete bridgetest`.
+7. Die Test-Session `bridgetest` (nur für Experimente) ist gestoppt und gelöscht; die Session `default` wurde nur gelesen.
 
 ## 6. Anleitung für den Koordinator
 
