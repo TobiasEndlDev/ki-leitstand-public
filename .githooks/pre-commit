@@ -1,0 +1,4 @@
+#!/bin/sh
+command -v gitleaks >/dev/null 2>&1 || { echo "gitleaks fehlt – Commit abgebrochen."; exit 1; }
+gitleaks git --pre-commit --staged --redact --config .gitleaks.toml || {
+  echo "Secret-Scan hat angeschlagen – Commit abgebrochen."; exit 1; }

@@ -1,0 +1,17 @@
+[extend]
+useDefault = true
+
+[[rules]]
+id = "tailscale-ip"
+description = "Tailscale-IP (100.64.0.0/10) – gehört nach local/"
+regex = '''\b100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]{1,3}\.[0-9]{1,3}\b'''
+
+[[rules]]
+id = "private-lan-ip"
+description = "Private LAN-IP – gehört nach local/"
+regex = '''\b(192\.168\.[0-9]{1,3}\.[0-9]{1,3}|10\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3})\b'''
+
+[[rules]]
+id = "ha-mcp-secret-path"
+description = "Geheimer Pfad des ha-mcp-Servers"
+regex = '''/private_[A-Za-z0-9_-]{10,}'''

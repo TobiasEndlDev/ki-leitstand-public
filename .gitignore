@@ -1,0 +1,19 @@
+# Nur lokal – nie ins Repo
+local/
+logs/
+leitstand/outbox/
+leitstand/reports/
+leitstand/answers/
+bench/results/
+.env
+.env.*
+*.local.*
+secrets*.yaml
+.claude/settings.local.json
+**/.claude/settings.local.json
+
+# .NET / Visual Studio
+bin/
+obj/
+.vs/
+*.user

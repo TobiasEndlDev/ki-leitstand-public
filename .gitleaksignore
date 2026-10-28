@@ -1,0 +1,5 @@
+# Gezielte Freigaben einzelner Fundstellen (Anhang D). Nie Regeln abschwächen; jede Freigabe im Phasenbericht nennen.
+# Briefing Anhang D: Doku des Tailscale-Adressbereichs in der Regelbeschreibung (keine echte Adresse)
+briefing-lokale-ki-v1.md:tailscale-ip:587
+# Briefing Anhang D: Beispiel-Versionsnummer im Hinweis zu Fehlalarmen (keine echte Adresse)
+briefing-lokale-ki-v1.md:private-lan-ip:601
