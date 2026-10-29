@@ -227,7 +227,14 @@ public static partial class RiskClassifier
         }
 
         // N-7: Lese-Präfix nur mit Trenner (get_, list-, getFoo …) bzw. als ganzes Wort; „query“ allein (z. B. beliebiges SQL) → hoch.
+        // Zusätzlich: ein schreibender Wortteil (get_or_create_and_publish) → hoch.
         var original = idx >= 0 ? toolName[(idx + 2)..] : toolName;
+        var tokens = McpWordSplit().Replace(original, "$1_$2").ToLowerInvariant().Split(['_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Any(t => McpWriteWords.Contains(t)))
+        {
+            return RiskResult.Hit(RiskGroups.Unclear, "MCP-Werkzeug mit schreibendem Wortteil");
+        }
+
         foreach (var prefix in new[] { "get", "list", "search", "read", "query" })
         {
             if (!tool.StartsWith(prefix, StringComparison.Ordinal))
@@ -1335,7 +1342,8 @@ public static partial class RiskClassifier
                 return null;
             }
 
-            var p = comparable.IndexOfAny(['*', '?', '[']) >= 0 ? comparable : comparable;
+            // Wildcards vorübergehend ersetzen, damit GetFullPath sie nicht ablehnt.
+            var p = comparable;
             if (Path.IsPathRooted(p) && !(p.StartsWith('\\') && !p.StartsWith("\\\\", StringComparison.Ordinal)))
             {
                 return CanonicalPath(p.Replace("*", "_s_").Replace("?", "_q_")).Replace("_s_", "*").Replace("_q_", "?").ToLowerInvariant();
@@ -1526,6 +1534,16 @@ public static partial class RiskClassifier
     // Bash-Variablen wie $APPDATA, ${LOCALAPPDATA}, $USERPROFILE (Git Bash übernimmt die Windows-Umgebung).
     [GeneratedRegex(@"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", RegexOptions.CultureInvariant)]
     private static partial Regex EnvVarBash();
+
+    private static readonly HashSet<string> McpWriteWords = new(StringComparer.Ordinal)
+    {
+        "create", "publish", "send", "delete", "update", "write", "set", "remove", "post", "upload", "share", "trash", "move",
+        "rename", "execute", "exec", "run", "insert", "drop", "put", "patch", "save", "edit", "modify", "add", "submit", "invite",
+    };
+
+    // camelCase-Grenzen für die Wortzerlegung (getOrCreate → get_Or_Create)
+    [GeneratedRegex(@"([a-z0-9])([A-Z])", RegexOptions.CultureInvariant)]
+    private static partial Regex McpWordSplit();
 
     [GeneratedRegex(@"^\d+(\.\d+)?[smhd]?\z", RegexOptions.CultureInvariant)]
     private static partial Regex TimeoutDuration();
