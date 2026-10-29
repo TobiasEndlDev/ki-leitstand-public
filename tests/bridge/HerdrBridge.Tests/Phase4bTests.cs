@@ -78,6 +78,36 @@ public class Phase4bCatalogTests
     }
 
     [Fact]
+    public void N1_Split_OnlyWithResolvedWorkspaceOfRun()
+    {
+        var jobs = Fakes.Phase4Harness.DefaultJobs(@"C:\work");
+        var policy = JobCatalog.BuildPolicy(jobs);
+        var args = new Dictionary<string, object?>
+        {
+            ["workspace_id"] = "w4", ["direction"] = "right", ["focus"] = false, ["cwd"] = @"C:\work\a",
+        };
+
+        // ohne laufenden Auftrag: kein split
+        Assert.Throws<Herdr.HerdrMethodNotAllowedException>(() => Herdr.HerdrMethods.EnsureAllowed("pane.split", args, policy));
+
+        var run = policy with { SplitTarget = new Herdr.SplitTarget("w4", @"C:\work\a") };
+        Herdr.HerdrMethods.EnsureAllowed("pane.split", args, run);
+        args["workspace_id"] = "w1";
+        Assert.Throws<Herdr.HerdrMethodNotAllowedException>(() => Herdr.HerdrMethods.EnsureAllowed("pane.split", args, run));
+    }
+
+    [Fact]
+    public async Task N1_JobRun_SetsAndClearsSplitTarget()
+    {
+        await using var h = new Fakes.Phase4Harness();
+        await h.InitAsync();
+        Assert.Equal("ok", (await h.SendAsync(h.Cmd("job_run", new() { ["job_id"] = "job_a" })))!.Result);
+        var split = System.Text.Json.JsonDocument.Parse(h.Herdr.Calls.First(c => c.Method == "pane.split").Params).RootElement;
+        Assert.Equal("w4", split.GetProperty("workspace_id").GetString());
+        Assert.Null(h.Client.Policy.SplitTarget);
+    }
+
+    [Fact]
     public void M2_MissingFile_NoJobs()
     {
         var source = new FileJobSource(Path.Combine(Path.GetTempPath(), "gibt-es-nicht-" + Guid.NewGuid().ToString("N") + ".yaml"),

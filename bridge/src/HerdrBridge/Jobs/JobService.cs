@@ -109,7 +109,9 @@ public sealed class JobService(
     public async Task PublishStateAsync(CancellationToken ct)
     {
         var jobs = source.Current();
-        client.Policy = JobCatalog.BuildPolicy(jobs);
+
+        // Ziel eines gerade laufenden Auftrags (N-1) nicht überschreiben.
+        client.Policy = JobCatalog.BuildPolicy(jobs) with { SplitTarget = client.Policy.SplitTarget };
         SessionSnapshot? snapshot = null;
         try
         {
@@ -265,7 +267,8 @@ public sealed class JobService(
 
         try
         {
-            client.Policy = JobCatalog.BuildPolicy(source.Current());
+            // N-1: pane.split nur in genau dem Workspace, den PrepareAsync für diesen Lauf aufgelöst hat.
+            client.Policy = JobCatalog.BuildPolicy(source.Current()) with { SplitTarget = new SplitTarget(workspaceId, job.Workdir) };
             string paneId;
             if (job.Start == JobDefinition.NewAgent)
             {
@@ -308,6 +311,7 @@ public sealed class JobService(
         }
         finally
         {
+            client.Policy = client.Policy with { SplitTarget = null };
             Volatile.Write(ref _running, 0);
         }
     }

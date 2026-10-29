@@ -20,7 +20,7 @@ public class MutationAllowlistTests
 {
     private static readonly MutationPolicy Policy = new(
         new HashSet<string> { "Auftrag A" }, new HashSet<string> { @"C:\work\a" },
-        [new AgentStartSpec("job-a", "claude", ["--permission-mode", "auto"])]);
+        [new AgentStartSpec("job-a", "claude", ["--permission-mode", "auto"])], new SplitTarget("w4", @"C:work"));
 
     private static Dictionary<string, object?> P(params (string K, object? V)[] kv) => kv.ToDictionary(x => x.K, x => x.V);
 
@@ -45,6 +45,7 @@ public class MutationAllowlistTests
         { "pane.split", P(("workspace_id", "w4"), ("direction", "right"), ("focus", true), ("cwd", @"C:\work\a")) },
         { "pane.split", P(("workspace_id", "w4"), ("direction", "right"), ("focus", false), ("cwd", @"C:\Windows")) },
         { "pane.split", P(("workspace_id", "w4"), ("direction", "down"), ("focus", false), ("cwd", @"C:\work\a")) },
+        { "pane.split", P(("workspace_id", "w5"), ("direction", "right"), ("focus", false), ("cwd", @"C:\work\a")) }, // N-1
         { "agent.start", P(("name", "job-a"), ("kind", "codex"), ("pane_id", "w4:p9"), ("args", new[] { "--permission-mode", "auto" }), ("timeout_ms", 1L)) },
         { "agent.start", P(("name", "job-a"), ("kind", "claude"), ("pane_id", "w4:p9"), ("args", new[] { "--dangerously-skip-permissions" }), ("timeout_ms", 1L)) },
         { "agent.start", P(("name", "other"), ("kind", "claude"), ("pane_id", "w4:p9"), ("args", new[] { "--permission-mode", "auto" }), ("timeout_ms", 1L)) },

@@ -65,7 +65,8 @@ public static class HerdrMethods
                 && p["text"] is string text && policy.Prompts.Contains(text),
             PaneSplit => Keys(p, "workspace_id", "direction", "focus", "cwd") && NonEmpty(p, "workspace_id")
                 && p["direction"] is "right" && p["focus"] is false
-                && p["cwd"] is string cwd && policy.Workdirs.Contains(cwd),
+                && p["cwd"] is string cwd && policy.Workdirs.Contains(cwd)
+                && policy.SplitTarget is { } split && split.WorkspaceId == (string)p["workspace_id"]! && split.Workdir == cwd,
             AgentStart => Keys(p, "name", "kind", "pane_id", "args", "timeout_ms") && NonEmpty(p, "pane_id")
                 && p["name"] is string name && p["kind"] is string kind && p["args"] is string[] args
                 && p["timeout_ms"] is long
@@ -92,7 +93,11 @@ public static class HerdrMethods
 public sealed record AgentStartSpec(string Name, string Kind, IReadOnlyList<string> Args);
 
 /// <summary>Was schreibende Herdr-Aufrufe dürfen – abgeleitet aus jobs.yaml (leer = nur lesend).</summary>
-public sealed record MutationPolicy(IReadOnlySet<string> Prompts, IReadOnlySet<string> Workdirs, IReadOnlyList<AgentStartSpec> Starts)
+/// <summary>Ziel eines laufenden Auftrags: nur dieser Workspace und Arbeitsordner dürfen geteilt werden (mqtt-v1 §14.7.4, N-1).</summary>
+public sealed record SplitTarget(string WorkspaceId, string Workdir);
+
+public sealed record MutationPolicy(IReadOnlySet<string> Prompts, IReadOnlySet<string> Workdirs, IReadOnlyList<AgentStartSpec> Starts,
+    SplitTarget? SplitTarget = null)
 {
     public static readonly MutationPolicy ReadOnly = new(new HashSet<string>(), new HashSet<string>(), []);
 }
