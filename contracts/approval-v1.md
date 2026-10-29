@@ -153,3 +153,9 @@ Pfade werden vor dem Vergleich normalisiert: `Path.GetFullPath`, Endpunkte und L
 ### 11.3 Registrierung (N-2)
 
 `register-approve-hook.ps1` erkennt den eigenen Eintrag am **genauen** Befehl (Pfad), nicht per Teilstring, und **bricht ab**, wenn es weitere `PermissionRequest`-Hooks gibt (statt nur zu warnen). Vor der Registrierung prüft der Koordinator die `settings*.json` der Workspaces auf fremde `PermissionRequest`-Hooks.
+
+### 11.4 Korrektur nach der Nachprüfung (`review/phase4b.md`, 29.10.2026)
+
+- §11.1 „Freigaben erfordern die Nonce aus dem Push“ gilt nur, solange **kein Agent unbemerkt in HA schreiben kann**. Über `ha_config_set_automation` ließe sich eine Automation anlegen, die die Nonce aus `approval_requested` zurückschickt. Gegenmaßnahme: Ask-Regeln in Tobias' globalen Claude-Code-Einstellungen für **alle schreibenden** ha-mcp-Werkzeuge (Liste in `local/settings-ask-ha.md`), dazu `deny` für `mcp__HA__ha_get_camera_image` (D14). Jeder Agent fragt dann vor jeder HA-Änderung am Terminal (mit Hook: Hochrisiko, nur am Terminal).
+- Offene Härtung: ha-mcp mit eigenem Benutzer ohne Admin-Rechte. Später: ein Wächter, der meldet, wenn außer `agenten_freigabe_aktion_vom_handy` eine Automation oder ein Skript `herdr/cmd` bzw. `approval_requested` enthält.
+- §9 ergänzt: Ein Agent kann eine Datei schreiben (Freigabe zeigt nur den Pfad) und danach ausführen. Skript- und Konfigurationsdateien sind deshalb hoch (§11.2, Runde 2).
