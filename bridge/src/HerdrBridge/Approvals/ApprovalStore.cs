@@ -295,7 +295,7 @@ public sealed class ApprovalStore
     }
 }
 
-/// <summary>Nutzlasten nach mqtt-v1 §14.1/§14.6.</summary>
+/// <summary>Nutzlasten nach mqtt-v1 §14.1/§14.6/§14.7: Nonce nur im Ereignis approval_requested (risk normal).</summary>
 public static class ApprovalPayloads
 {
     public static string State(IReadOnlyList<Approval> open, DateTimeOffset ts) => Json.Write(w =>
@@ -308,7 +308,7 @@ public static class ApprovalPayloads
         foreach (var a in open.Take(ApprovalStore.MaxOpen))
         {
             w.WriteStartObject();
-            WriteEntry(w, a, withNonce: true);
+            WriteEntry(w, a, withNonce: false); // approval-v1 §11.1: keine Nonce im retained Zustand
             w.WriteEndObject();
         }
 
@@ -322,6 +322,7 @@ public static class ApprovalPayloads
         w.WriteNumber("v", 1);
         w.WriteString("ts", Iso.Format(ts));
         WriteEntry(w, a, withNonce: a.Risk == ApprovalRisk.Normal);
+        w.WriteNullableString("pane_id", a.PaneId); // mqtt-v1 §14.7.4 (N-4)
         w.WriteString("risk", a.Risk);
         w.WriteEndObject();
     });
