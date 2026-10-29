@@ -104,7 +104,7 @@ public static class ApprovalProtocol
         if (tool is "Bash" or "PowerShell" && input.TryGetProperty("command", out var cmd) && cmd.ValueKind == JsonValueKind.String)
         {
             text = cmd.GetString();
-            return ForeignText.Clean(text, SummaryMaxLength) ?? tool;
+            return Shorten(text) ?? tool;
         }
 
         foreach (var key in new[] { "file_path", "notebook_path", "path", "url", "pattern", "query" })
@@ -133,7 +133,14 @@ public static class ApprovalProtocol
             text = parts.Count == 0 ? tool : $"{tool}: {string.Join(", ", parts)}";
         }
 
-        return ForeignText.Clean(text, SummaryMaxLength) ?? tool;
+        return Shorten(text) ?? tool;
+    }
+
+    /// <summary>Bereinigt; über 200 Zeichen gekürzt mit sichtbarem „…“ am Ende (approval-v1 §11.2).</summary>
+    private static string? Shorten(string? text)
+    {
+        var clean = ForeignText.Clean(text, int.MaxValue);
+        return clean is null || clean.Length <= SummaryMaxLength ? clean : ForeignText.Truncate(clean, SummaryMaxLength - 1) + "…";
     }
 
     /// <summary>Anfrage Hook → Bridge als eine NDJSON-Zeile (ohne Zeilenumbruch).</summary>
