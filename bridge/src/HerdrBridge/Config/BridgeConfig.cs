@@ -138,7 +138,7 @@ public sealed class JobsConfig
 
 public sealed class StateConfig
 {
-    /// <summary>Leer → %LOCALAPPDATA%herdr-ha-bridgestate (request_ids 24 h, approval-v1 §10.8).</summary>
+    /// <summary>Leer → %LOCALAPPDATA%\herdr-ha-bridge\state (request_ids 24 h, approval-v1 §10.8).</summary>
     public string? Directory { get; set; }
 
     public string RequestIdsFile => string.IsNullOrWhiteSpace(Directory)
@@ -148,7 +148,7 @@ public sealed class StateConfig
 
 public sealed class AuditConfig
 {
-    /// <summary>Leer → %LOCALAPPDATA%herdr-ha-bridgeudit (approval-v1 §8).</summary>
+    /// <summary>Leer → %LOCALAPPDATA%\herdr-ha-bridge\audit (approval-v1 §8).</summary>
     public string? Directory { get; set; }
 
     public string ResolvedDirectory => string.IsNullOrWhiteSpace(Directory)
