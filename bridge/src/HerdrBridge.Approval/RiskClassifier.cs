@@ -101,7 +101,8 @@ public static partial class RiskClassifier
 
     private static readonly HashSet<string> Prefixes = new(StringComparer.Ordinal)
     {
-        "sudo", "env", "command", "builtin", "exec", "nohup", "time", "call", "start", "xargs", "&", ".",
+        "sudo", "env", "command", "builtin", "exec", "nohup", "time", "call", "start", "xargs", "nice", "timeout", "stdbuf", "setsid",
+        "ionice", "chrt", "doas", "&", ".",
     };
 
     private static readonly HashSet<string> SystemCommands = new(StringComparer.Ordinal)
@@ -109,7 +110,7 @@ public static partial class RiskClassifier
         "netsh", "new-netfirewallrule", "remove-netfirewallrule", "set-executionpolicy", "sc", "set-service", "new-service",
         "remove-service", "register-scheduledtask", "unregister-scheduledtask", "winget", "choco", "msiexec", "tailscale", "runas",
         "bcdedit", "diskpart", "format", "shutdown", "restart-computer", "stop-computer", "cmdkey", "get-storedcredential",
-        "invoke-expression", "iex",
+        "invoke-expression", "iex", "mklink", "subst", "fsutil",
     };
 
     private static readonly HashSet<string> DownloadCommands = new(StringComparer.Ordinal)
@@ -176,14 +177,30 @@ public static partial class RiskClassifier
                         return RiskResult.Hit(RiskGroups.Unclear, "8.3-Kurzname im Pfad");
                     }
 
-                    if (IsSecretPath(path, env))
+                    if (IsSecretPath(path, env, cwd))
                     {
                         return RiskResult.Hit(RiskGroups.SecretFile, "Secret-Datei");
                     }
 
-                    if (writes && IsSecurityFile(path, env))
+                    if (writes && (IsSecurityFile(path, env, cwd) || IsExecutableScript(path)))
                     {
-                        return RiskResult.Hit(RiskGroups.SecretFile, "Sicherheitsdatei");
+                        return RiskResult.Hit(RiskGroups.SecretFile, "Sicherheits- oder Skriptdatei");
+                    }
+                }
+
+                // M-1b: Grep/Glob durchsucht einen Ordner – Suchwurzel darf kein Vorfahre eines Secret-Orts sein.
+                if (toolName is "Grep" or "Glob")
+                {
+                    var root = input.TryGetProperty("path", out var rp) && rp.ValueKind == JsonValueKind.String ? rp.GetString() : null;
+                    if (toolName == "Glob" && root is null && input.TryGetProperty("pattern", out var gp) && gp.ValueKind == JsonValueKind.String
+                        && GlobRoot(gp.GetString() ?? "") is { } fromPattern)
+                    {
+                        root = fromPattern;
+                    }
+
+                    if (IsAncestorOfSecretLocation(root ?? cwd ?? "", env, cwd))
+                    {
+                        return RiskResult.Hit(RiskGroups.SecretFile, "Suche über einen Secret-Ordner");
                     }
                 }
 
@@ -209,9 +226,29 @@ public static partial class RiskClassifier
             return read ? RiskResult.Normal : RiskResult.Hit(RiskGroups.HaWrite, "HA-Schreibzugriff");
         }
 
+        // N-7: Lese-Präfix nur mit Trenner (get_, list-, getFoo …) bzw. als ganzes Wort; „query“ allein (z. B. beliebiges SQL) → hoch.
+        // Zusätzlich: ein schreibender Wortteil (get_or_create_and_publish) → hoch.
+        var original = idx >= 0 ? toolName[(idx + 2)..] : toolName;
+        var tokens = McpWordSplit().Replace(original, "$1_$2").ToLowerInvariant().Split(['_', '-'], StringSplitOptions.RemoveEmptyEntries);
+        if (tokens.Any(t => McpWriteWords.Contains(t)))
+        {
+            return RiskResult.Hit(RiskGroups.Unclear, "MCP-Werkzeug mit schreibendem Wortteil");
+        }
+
         foreach (var prefix in new[] { "get", "list", "search", "read", "query" })
         {
-            if (tool.StartsWith(prefix, StringComparison.Ordinal))
+            if (!tool.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (tool.Length == prefix.Length)
+            {
+                return prefix == "query" ? RiskResult.Hit(RiskGroups.Unclear, "MCP-Werkzeug query") : RiskResult.Normal;
+            }
+
+            var next = original[prefix.Length];
+            if (next is '_' or '-' || char.IsUpper(next))
             {
                 return RiskResult.Normal;
             }
@@ -236,6 +273,13 @@ public static partial class RiskClassifier
         if (visible.Length > MaxShellLength)
         {
             return RiskResult.Hit(RiskGroups.Unclear, "Befehl länger als 150 Zeichen");
+        }
+
+        // M-4.1: Zeichen außerhalb von druckbarem ASCII außerhalb von Anführungszeichen (NBSP, VT/FF, Gedankenstriche,
+        // typografische Anführungszeichen) – PowerShell trennt bzw. deutet sie anders als der Lexer → unklar.
+        if (HasNonAsciiOutsideQuotes(command))
+        {
+            return RiskResult.Hit(RiskGroups.Unclear, "Sonderzeichen außerhalb von Anführungszeichen");
         }
 
         if (ShellLexer.HasMultipleSegments(command))
@@ -275,7 +319,7 @@ public static partial class RiskClassifier
     {
         var words = segment.Words;
 
-        // Secret-Dateien und 8.3-Kurznamen: jedes Wort (auch Teile von --opt=wert).
+        // Secret-/Sicherheitsdateien und 8.3-Kurznamen: jedes Wort (auch Teile von --opt=wert), §11.2 Runde 2 (M-1b/M-1h).
         foreach (var w in words)
         {
             foreach (var part in w.Split('='))
@@ -290,30 +334,47 @@ public static partial class RiskClassifier
                     return RiskResult.Hit(RiskGroups.Unclear, "8.3-Kurzname im Pfad");
                 }
 
-                if (IsSecretPath(part, env))
+                if (IsSecretPath(part, env, cwd))
                 {
                     return RiskResult.Hit(RiskGroups.SecretFile, "Secret-Datei");
+                }
+
+                if (IsSecurityFile(part, env, cwd))
+                {
+                    return RiskResult.Hit(RiskGroups.SecretFile, "Sicherheitsdatei");
                 }
             }
         }
 
-        // Präfixe (sudo, env X=Y, & …) überspringen.
+        // Präfixe (sudo, env X=Y, timeout 9, & …) überspringen. Optionsargumente der Präfixe → unklar (M-4.3).
         var start = 0;
+        var gitEnv = false;
         while (start < words.Count)
         {
-            var cw = ShellLexer.NormalizeCommandWord(words[start]);
-            if (Prefixes.Contains(cw) || IsAssignment(words[start]))
+            if (IsAssignment(words[start]))
             {
+                gitEnv |= words[start].StartsWith("GIT_", StringComparison.OrdinalIgnoreCase);
                 start++;
-                while (start < words.Count && words[start].StartsWith('-'))
-                {
-                    start++;
-                }
-
                 continue;
             }
 
-            break;
+            var cw = ShellLexer.NormalizeCommandWord(words[start]);
+            if (!Prefixes.Contains(cw))
+            {
+                break;
+            }
+
+            start++;
+            if (start < words.Count && words[start].StartsWith('-') && cw is not ("&" or "."))
+            {
+                return RiskResult.Hit(RiskGroups.Unclear, "Option eines Befehlspräfixes");
+            }
+
+            // timeout <dauer> <befehl>
+            if (cw == "timeout" && start < words.Count && TimeoutDuration().IsMatch(words[start]))
+            {
+                start++;
+            }
         }
 
         if (start >= words.Count)
@@ -321,27 +382,24 @@ public static partial class RiskClassifier
             return RiskResult.Normal;
         }
 
-        // Escape-/Fortsetzungszeichen oder Variable im Befehlswort (§11.2).
+        // Escape-/Fortsetzungszeichen, Variable, Ausdruck oder Glob im Befehlswort (§11.2, M-4.2).
         var rawVerb = segment.RawWords[start];
         if (rawVerb.Contains('`') || rawVerb.Contains('^'))
         {
             return RiskResult.Hit(RiskGroups.Unclear, "Escape-Zeichen im Befehlswort");
         }
 
-        if (rawVerb.StartsWith('$') || rawVerb.StartsWith('[') || rawVerb.Contains("::", StringComparison.Ordinal))
+        if (rawVerb.IndexOfAny(['$', '\\', '*', '?', '[']) >= 0 || rawVerb.Contains("::", StringComparison.Ordinal))
         {
-            return RiskResult.Hit(RiskGroups.Unclear, "Befehlswort aus Variable oder Ausdruck");
+            return RiskResult.Hit(RiskGroups.Unclear, "Befehlswort aus Variable, Ausdruck, Pfad oder Muster");
         }
 
         var verb = ShellLexer.NormalizeCommandWord(words[start]);
         var args = words.Skip(start + 1).ToList();
 
-        if (InlineInterpreters.Contains(verb) || verb.StartsWith("python", StringComparison.Ordinal))
+        if ((InlineInterpreters.Contains(verb) || verb.StartsWith("python", StringComparison.Ordinal)) && args.Any(IsInlineCodeOption))
         {
-            if (args.Any(a => a.ToLowerInvariant() is "-c" or "-e" or "-r" or "--eval" or "-p" or "--print"))
-            {
-                return RiskResult.Hit(RiskGroups.Unclear, "Interpreter mit Inline-Code");
-            }
+            return RiskResult.Hit(RiskGroups.Unclear, "Interpreter mit Inline-Code");
         }
 
         if (ShellWrappers.Contains(verb))
@@ -359,9 +417,30 @@ public static partial class RiskClassifier
             return RiskResult.Hit(RiskGroups.RemoteScript, "Download in Datei");
         }
 
+        if (verb == "find" && args.Any(a => a.ToLowerInvariant() is "-delete" or "-exec" or "-execdir" or "-ok" or "-okdir"))
+        {
+            return RiskResult.Hit(RiskGroups.DeleteOutsideRepo, "find mit -delete/-exec");
+        }
+
+        if (verb == "rimraf" || (verb is "npx" or "bunx" or "pnpx" && args.Any(a => a.ToLowerInvariant().StartsWith("rimraf", StringComparison.Ordinal)))
+            || (verb is "pnpm" or "yarn" && args.Count >= 2 && args[0] == "dlx" && args[1].StartsWith("rimraf", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RiskResult.Hit(RiskGroups.DeleteOutsideRepo, "rimraf");
+        }
+
+        if (IsRecursiveSearch(verb, args) && SearchRootReachesSecret(args.Where(a => !a.StartsWith('-') && !(a.Length == 2 && a[0] == '/')), cwd, env))
+        {
+            return RiskResult.Hit(RiskGroups.SecretFile, "Suche über einen Secret-Ordner");
+        }
+
         if (verb == "git")
         {
-            return ClassifyGit(args);
+            return gitEnv ? RiskResult.Hit(RiskGroups.Unclear, "GIT_*-Umgebung vor git") : ClassifyGit(args);
+        }
+
+        if (verb == "gh")
+        {
+            return ClassifyGh(args);
         }
 
         if (verb == "herdr")
@@ -372,51 +451,205 @@ public static partial class RiskClassifier
         return ClassifySystem(verb, args);
     }
 
-    private static RiskResult ClassifyWrapper(string verb, List<string> args, string? cwd, IRiskEnvironment env, int depth)
+    /// <summary>Inline-Code-Option eines Interpreters: -c…/-e…/-p…/-r… (auch angehängt), Kurzbündel mit c/e/p/r, --eval…/--print…/--command….</summary>
+    private static bool IsInlineCodeOption(string arg)
     {
-        var rest = new List<string>();
-        for (var i = 0; i < args.Count; i++)
+        var a = arg.ToLowerInvariant();
+        if (a.StartsWith("--", StringComparison.Ordinal))
         {
-            var a = args[i];
-            var al = a.ToLowerInvariant();
-            if (verb is "powershell" or "pwsh" && (al is "-encodedcommand" or "-enc" or "-ec" or "-e" || al.StartsWith("-encodedc", StringComparison.Ordinal)))
-            {
-                if (i + 1 >= args.Count)
-                {
-                    return RiskResult.Hit(RiskGroups.Unclear, "kodierter Befehl nicht lesbar");
-                }
-
-                var decoded = TryDecodeEncodedCommand(args[i + 1]);
-                if (decoded is null)
-                {
-                    return RiskResult.Hit(RiskGroups.Unclear, "kodierter Befehl nicht lesbar");
-                }
-
-                var inner = ClassifyCommand(decoded, cwd, env, depth + 1);
-                if (inner.High)
-                {
-                    return inner;
-                }
-
-                // Auch ein harmloser kodierter Befehl ist im Push nicht lesbar.
-                return RiskResult.Hit(RiskGroups.Unclear, "kodierter Befehl");
-            }
-
-            if (verb is "powershell" or "pwsh" && (al is "-c" or "-command" || al.StartsWith("-com", StringComparison.Ordinal))
-                && i + 1 < args.Count && args[i + 1].Trim().Contains(' '))
-            {
-                return RiskResult.Hit(RiskGroups.Unclear, "Interpreter mit Inline-Code");
-            }
-
-            if (a.StartsWith('-') || (verb == "cmd" && a.StartsWith('/')))
-            {
-                continue;
-            }
-
-            rest.Add(a);
+            return a.StartsWith("--eval", StringComparison.Ordinal) || a.StartsWith("--print", StringComparison.Ordinal)
+                || a.StartsWith("--command", StringComparison.Ordinal) || a.StartsWith("--exec", StringComparison.Ordinal);
         }
 
-        return rest.Count == 0 ? RiskResult.Normal : ClassifyCommand(string.Join(' ', rest), cwd, env, depth + 1);
+        if (a.Length < 2 || a[0] != '-')
+        {
+            return false;
+        }
+
+        if (a[1] is 'c' or 'e' or 'p' or 'r')
+        {
+            return true; // -c, -c'code', -e…, -pe
+        }
+
+        var bundle = a[1..];
+        return bundle.All(char.IsLetter) && bundle.IndexOfAny(['c', 'e', 'p', 'r']) >= 0;
+    }
+
+    /// <summary>
+    /// Wrapper (cmd /c, powershell/pwsh -c, bash/sh -c, wsl): der Rest wird <b>mit</b> seinen Optionen als Befehl geprüft (M-4.4).
+    /// </summary>
+    private static RiskResult ClassifyWrapper(string verb, List<string> args, string? cwd, IRiskEnvironment env, int depth)
+    {
+        string? inner = null;
+        switch (verb)
+        {
+            case "cmd":
+                for (var i = 0; i < args.Count; i++)
+                {
+                    var al = args[i].ToLowerInvariant();
+                    if (al is "/c" or "/k" or "/r")
+                    {
+                        inner = string.Join(' ', args.Skip(i + 1));
+                        break;
+                    }
+
+                    if (al.StartsWith("/c", StringComparison.Ordinal) || al.StartsWith("/k", StringComparison.Ordinal))
+                    {
+                        inner = string.Join(' ', new[] { args[i][2..] }.Concat(args.Skip(i + 1)));
+                        break;
+                    }
+
+                    if (!al.StartsWith('/'))
+                    {
+                        inner = string.Join(' ', args.Skip(i));
+                        break;
+                    }
+                }
+
+                break;
+
+            case "powershell" or "pwsh":
+                for (var i = 0; i < args.Count; i++)
+                {
+                    var a = args[i];
+                    var al = a.ToLowerInvariant();
+                    if (al is "-encodedcommand" or "-enc" or "-ec" or "-e" || al.StartsWith("-encodedc", StringComparison.Ordinal))
+                    {
+                        if (i + 1 >= args.Count || TryDecodeEncodedCommand(args[i + 1]) is not { } decoded)
+                        {
+                            return RiskResult.Hit(RiskGroups.Unclear, "kodierter Befehl nicht lesbar");
+                        }
+
+                        var result = ClassifyCommand(decoded, cwd, env, depth + 1);
+
+                        // Auch ein harmloser kodierter Befehl ist im Push nicht lesbar.
+                        return result.High ? result : RiskResult.Hit(RiskGroups.Unclear, "kodierter Befehl");
+                    }
+
+                    if (al is "-c" or "-command" || (al.StartsWith("-com", StringComparison.Ordinal) && "-command".StartsWith(al, StringComparison.Ordinal)))
+                    {
+                        var rest = args.Skip(i + 1).ToList();
+                        if (rest.Count > 1 || (rest.Count == 1 && rest[0].Trim().Contains(' ')))
+                        {
+                            return RiskResult.Hit(RiskGroups.Unclear, "Interpreter mit Inline-Code");
+                        }
+
+                        inner = rest.Count == 1 ? rest[0] : null;
+                        break;
+                    }
+
+                    if (al is "-file" or "-f")
+                    {
+                        inner = null; // Skript ausführen; Schreiben von *.ps1 ist hoch (N-6)
+                        break;
+                    }
+
+                    if (al.StartsWith('-'))
+                    {
+                        if (al is "-executionpolicy" or "-ep" or "-windowstyle" or "-w" or "-outputformat" or "-inputformat"
+                            or "-configurationname" or "-workingdirectory" or "-wd" or "-version" or "-psconsolefile")
+                        {
+                            i++;
+                        }
+
+                        continue;
+                    }
+
+                    inner = string.Join(' ', args.Skip(i)); // positionale Wörter = Befehl
+                    break;
+                }
+
+                break;
+
+            case "wsl":
+                for (var i = 0; i < args.Count; i++)
+                {
+                    var al = args[i].ToLowerInvariant();
+                    if (al is "-e" or "--exec" or "--")
+                    {
+                        inner = string.Join(' ', args.Skip(i + 1));
+                        break;
+                    }
+
+                    if (al is "-d" or "--distribution" or "-u" or "--user" or "--cd")
+                    {
+                        i++;
+                        continue;
+                    }
+
+                    if (!al.StartsWith('-'))
+                    {
+                        inner = string.Join(' ', args.Skip(i));
+                        break;
+                    }
+                }
+
+                break;
+
+            default: // bash, sh, zsh
+                for (var i = 0; i < args.Count; i++)
+                {
+                    var al = args[i];
+                    if (al.StartsWith('-') && !al.StartsWith("--", StringComparison.Ordinal) && al.Contains('c'))
+                    {
+                        inner = string.Join(' ', args.Skip(i + 1));
+                        break;
+                    }
+
+                    if (!al.StartsWith('-'))
+                    {
+                        inner = null; // Skriptdatei; Schreiben von *.sh ist hoch (N-6)
+                        break;
+                    }
+                }
+
+                break;
+        }
+
+        return string.IsNullOrWhiteSpace(inner) ? RiskResult.Normal : ClassifyCommand(inner, cwd, env, depth + 1);
+    }
+
+    private static readonly HashSet<string> AlwaysRecursive = new(StringComparer.Ordinal)
+    {
+        "rg", "ag", "ack", "find", "tree", "robocopy", "xcopy", "tar", "compress-archive", "7z", "zip", "du",
+    };
+
+    private static readonly HashSet<string> RecursiveWithFlag = new(StringComparer.Ordinal)
+    {
+        "grep", "egrep", "fgrep", "findstr", "get-childitem", "gci", "dir", "ls", "cp", "copy-item", "copy", "select-string", "sls",
+    };
+
+    private static bool IsRecursiveSearch(string verb, List<string> args)
+    {
+        if (AlwaysRecursive.Contains(verb))
+        {
+            return true;
+        }
+
+        if (!RecursiveWithFlag.Contains(verb))
+        {
+            return false;
+        }
+
+        return args.Any(a =>
+        {
+            var al = a.ToLowerInvariant();
+            return al is "/s" or "-recurse" or "--recursive" or "-r" or "--dereference-recursive"
+                || al.StartsWith("-rec", StringComparison.Ordinal)
+                || (a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && (a.Contains('r') || a.Contains('R')));
+        });
+    }
+
+    /// <summary>Suchwurzel ist ein Vorfahre (oder gleich) eines Secret-Orts; ohne Pfadargument zählt cwd (M-1b).</summary>
+    private static bool SearchRootReachesSecret(IEnumerable<string> pathArgs, string? cwd, IRiskEnvironment env)
+    {
+        var roots = pathArgs.ToList();
+        if (roots.Count == 0 && cwd is not null)
+        {
+            roots.Add(cwd);
+        }
+
+        return roots.Any(r => IsAncestorOfSecretLocation(r, env, cwd));
     }
 
     private static string? TryDecodeEncodedCommand(string value)
@@ -442,10 +675,9 @@ public static partial class RiskClassifier
         switch (verb)
         {
             case "curl":
-                return lower.Any(a => a is "-o" or "-O" or "--output" or "--remote-name" or "--remote-name-all" or "-oj"
-                    || (a.StartsWith("-o", StringComparison.Ordinal) && !a.StartsWith("--", StringComparison.Ordinal))
-                    || a.StartsWith("--output", StringComparison.Ordinal))
-                    || args.Any(a => a.StartsWith("-O", StringComparison.Ordinal) && !a.StartsWith("--", StringComparison.Ordinal));
+                // M-4.6: jedes Kurzoptionsbündel mit o/O (-sLo, -fsSLo, -O, -oa.sh), lange Optionen per Präfix.
+                return lower.Any(a => a.StartsWith("--out", StringComparison.Ordinal) || a.StartsWith("--remote-name", StringComparison.Ordinal))
+                    || args.Any(a => a.Length > 1 && a[0] == '-' && a[1] != '-' && (a.Contains('o') || a.Contains('O')));
             case "wget":
                 // wget schreibt standardmäßig in eine Datei; nur -O - / -qO- geht auf stdout.
                 for (var i = 0; i < args.Count; i++)
@@ -670,6 +902,7 @@ public static partial class RiskClassifier
         p = EnvVarPercent().Replace(p, m => env.GetEnvironmentVariable(m.Groups[1].Value) ?? m.Value);
         p = EnvVarPowerShell().Replace(p, m => env.GetEnvironmentVariable(m.Groups[1].Value) ?? m.Value);
         p = EnvVarBashHome().Replace(p, m => home ?? m.Value);
+        p = EnvVarBash().Replace(p, m => env.GetEnvironmentVariable(m.Groups[1].Value) ?? m.Value);
         return p;
     }
 
@@ -740,12 +973,21 @@ public static partial class RiskClassifier
 
         var sub = args[i].ToLowerInvariant();
         var rest = args.Skip(i + 1).Select(a => a.ToLowerInvariant()).ToList();
+
+        // N-8: Hooks (gitleaks) umgehen ist bei jedem Unterbefehl hoch.
+        if (rest.Any(a => LongOpt(a, "--no-verify")))
+        {
+            return RiskResult.Hit(RiskGroups.HistoryRewrite, "git --no-verify");
+        }
+
         switch (sub)
         {
-            case "push":
-                return RiskResult.Hit(RiskGroups.HistoryRewrite, "git push"); // §11.2: jedes git push
+            case "push" or "send-pack":
+                return RiskResult.Hit(RiskGroups.HistoryRewrite, "git push"); // §11.2: jedes git push; N-8: send-pack
             case "remote":
                 return RiskResult.Hit(RiskGroups.HistoryRewrite, "git remote");
+            case "config":
+                return IsReadingGitConfig(rest) ? RiskResult.Normal : RiskResult.Hit(RiskGroups.HistoryRewrite, "git config schreibend");
             case "reset":
                 if (!rest.Any(a => LongOpt(a, "--hard")))
                 {
@@ -758,7 +1000,11 @@ public static partial class RiskClassifier
             case "rebase" or "filter-branch" or "filter-repo":
                 return hit;
             case "commit":
-                return rest.Any(a => LongOpt(a, "--amend")) ? hit : RiskResult.Normal;
+                // N-8: -n (ohne Hooks), auch im Kurzbündel (-an); --amend per Präfix.
+                return rest.Any(a => LongOpt(a, "--amend")
+                    || (a.Length > 1 && a[0] == '-' && a[1] != '-' && a[1..].All(char.IsLetter) && a.Contains('n')))
+                    ? hit
+                    : RiskResult.Normal;
             case "branch":
                 return rest.Any(a => LongOpt(a, "--delete", "--force")
                     || (a.StartsWith('-') && !a.StartsWith("--", StringComparison.Ordinal) && (a.Contains('d') || a.Contains('f'))))
@@ -767,6 +1013,71 @@ public static partial class RiskClassifier
             default:
                 return RiskResult.Normal;
         }
+    }
+
+    /// <summary>
+    /// git config nur lesend: <c>--get…</c>, <c>--list</c>/<c>-l</c>, neue Syntax <c>get</c>/<c>list</c>, oder genau ein Schlüssel
+    /// ohne Wert; jede Schreiboption oder ein Wert → schreibend.
+    /// </summary>
+    private static bool IsReadingGitConfig(List<string> rest)
+    {
+        if (rest.Any(a => LongOpt(a, "--add", "--unset", "--unset-all", "--replace-all", "--rename-section", "--remove-section", "--edit")
+            || a is "-e" or "--edit"))
+        {
+            return false;
+        }
+
+        var positional = new List<string>();
+        var reading = false;
+        for (var i = 0; i < rest.Count; i++)
+        {
+            var a = rest[i];
+            if (a.StartsWith("--get", StringComparison.Ordinal) || a is "--list" or "-l" || LongOpt(a, "--list", "--get", "--get-all", "--get-regexp"))
+            {
+                reading = true;
+                continue;
+            }
+
+            if (a is "--file" or "-f" or "--blob" or "--type")
+            {
+                i++;
+                continue;
+            }
+
+            if (!a.StartsWith('-'))
+            {
+                positional.Add(a);
+            }
+        }
+
+        if (positional.Count > 0 && positional[0] is "get" or "list")
+        {
+            return true;
+        }
+
+        if (positional.Count > 0 && positional[0] is "set" or "unset" or "rename-section" or "remove-section" or "edit")
+        {
+            return false;
+        }
+
+        return reading ? positional.Count <= 2 : positional.Count <= 1;
+    }
+
+    /// <summary>gh (N-8): nur lesende Unterbefehle normal (<c>&lt;bereich&gt; list|view|status|diff|checks</c>, <c>status</c>, Hilfe).</summary>
+    private static RiskResult ClassifyGh(List<string> args)
+    {
+        var words = args.Where(a => !a.StartsWith('-')).Select(a => a.ToLowerInvariant()).ToList();
+        if (args.Any(a => a is "--help" or "-h" or "--version") || (words.Count >= 1 && words[0] is "status" or "help" or "version"))
+        {
+            return RiskResult.Normal;
+        }
+
+        if (words.Count >= 2 && words[0] != "api" && words[1] is "list" or "view" or "status" or "diff" or "checks")
+        {
+            return RiskResult.Normal;
+        }
+
+        return RiskResult.Hit(RiskGroups.HistoryRewrite, "gh schreibend");
     }
 
     // ---------- System/Netz ----------
@@ -831,8 +1142,13 @@ public static partial class RiskClassifier
         {
             case "reg":
                 return lower.Count >= 2 && lower[0] is "add" or "delete" or "import" or "restore" && IsHklm(lower[1]) ? hit : RiskResult.Normal;
-            case "set-itemproperty" or "sp" or "new-itemproperty" or "remove-itemproperty" or "new-item" or "set-item" or "remove-item":
+            case "new-item" or "ni" when lower.Any(a => a.Contains("junction", StringComparison.Ordinal) || a.Contains("symboliclink", StringComparison.Ordinal)
+                || a.Contains("hardlink", StringComparison.Ordinal)):
+                return RiskResult.Hit(RiskGroups.SecretFile, "Verknüpfung (Junction/Link)"); // M-1h
+            case "set-itemproperty" or "sp" or "new-itemproperty" or "remove-itemproperty" or "new-item" or "ni" or "set-item" or "remove-item":
                 return lower.Any(IsHklm) ? hit : RiskResult.Normal;
+            case "ln" when lower.Any(a => a.StartsWith('-') && a.Contains('s')):
+                return RiskResult.Hit(RiskGroups.SecretFile, "Verknüpfung (Junction/Link)");
             case "schtasks":
                 return lower.Any(a => a is "/create" or "/delete" or "/change") ? hit : RiskResult.Normal;
             case "robocopy":
@@ -861,8 +1177,8 @@ public static partial class RiskClassifier
 
     // ---------- Secret- und Sicherheitsdateien ----------
 
-    /// <summary>Pfad (oder Glob) zeigt auf eine Secret-Datei nach §5 (Lesen und Schreiben).</summary>
-    public static bool IsSecretPath(string raw, IRiskEnvironment? env = null)
+    /// <summary>Pfad (oder Glob) zeigt auf eine Secret-Datei nach §5 und §11.2 Runde 2 (Lesen und Schreiben).</summary>
+    public static bool IsSecretPath(string raw, IRiskEnvironment? env = null, string? cwd = null)
     {
         env ??= SystemRiskEnvironment.Instance;
         var plain = raw.Trim().Trim('"', '\'').Replace('/', '\\').ToLowerInvariant();
@@ -871,24 +1187,254 @@ public static partial class RiskClassifier
             return false;
         }
 
-        foreach (var candidate in new[] { plain, ComparablePath(raw, env) })
+        var comparable = ComparablePath(raw, env);
+        var candidates = new List<string> { plain, comparable };
+        if (cwd is not null && Absolute(comparable, cwd) is { } abs)
         {
-            if (SecretLocation().IsMatch(candidate))
+            candidates.Add(abs);
+        }
+
+        foreach (var candidate in candidates)
+        {
+            if (SecretLocation().IsMatch(candidate) || IsUnderUserClaude(candidate, env))
             {
                 return true;
             }
 
             var basename = Basename(candidate);
-            if (basename.StartsWith(".env", StringComparison.Ordinal)
-                || SecretsYaml().IsMatch(basename)
-                || basename.EndsWith(".pem", StringComparison.Ordinal)
-                || basename.EndsWith(".key", StringComparison.Ordinal)
-                || basename.StartsWith("id_rsa", StringComparison.Ordinal)
-                || basename.StartsWith("id_ed25519", StringComparison.Ordinal)
-                || basename.StartsWith("credentials", StringComparison.Ordinal)
-                || basename == ".git-credentials"
-                || basename == ".claude.json"
-                || basename == ".ssh")
+            if (IsSecretBasename(basename))
+            {
+                return true;
+            }
+
+            // M-1b: Wildcards – Muster, das einen Secret-Namen treffen kann, oder Muster in einem Secret-Ordner.
+            if (candidate.IndexOfAny(['*', '?', '[']) >= 0)
+            {
+                // Nur Muster mit festem Anfang (.en?, .claude.jso?); reine Sternmuster (*, *.log) treffen sonst alles.
+                if (basename.Length > 0 && basename[0] is not ('*' or '?' or '[')
+                    && GlobRegex(basename) is { } rx && SecretSampleNames.Any(rx.IsMatch))
+                {
+                    return true;
+                }
+
+                var fixedPart = FixedPrefix(candidate);
+                if (SecretDirectories(env).Any(d => IsInside(fixedPart, d) || IsInside(d, fixedPart)))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static readonly string[] SecretSampleNames =
+    [
+        ".env", ".env.local", "secrets.yaml", "secrets.yml", "server.pem", "server.key", "id_rsa", "id_ed25519", "credentials.json",
+        ".credentials.json", ".git-credentials", ".claude.json", ".ssh", "settings.json", "settings.local.json",
+    ];
+
+    private static bool IsSecretBasename(string basename) =>
+        basename.StartsWith(".env", StringComparison.Ordinal)
+        || SecretsYaml().IsMatch(basename)
+        || basename.EndsWith(".pem", StringComparison.Ordinal)
+        || basename.EndsWith(".key", StringComparison.Ordinal)
+        || basename.StartsWith("id_rsa", StringComparison.Ordinal)
+        || basename.StartsWith("id_ed25519", StringComparison.Ordinal)
+        || basename.StartsWith("credentials", StringComparison.Ordinal)
+        || basename.StartsWith(".credentials", StringComparison.Ordinal)
+        || basename == ".git-credentials"
+        || basename.StartsWith(".claude.json", StringComparison.Ordinal)
+        || basename == ".ssh";
+
+    /// <summary>Ganzer Ordner <c>%USERPROFILE%\.claude\</c> ist Secret-Ort, außer <c>projects\*\memory\</c> (M-1b).</summary>
+    private static bool IsUnderUserClaude(string path, IRiskEnvironment env)
+    {
+        var home = env.GetEnvironmentVariable("USERPROFILE") ?? env.GetEnvironmentVariable("HOME");
+        if (home is null)
+        {
+            return false;
+        }
+
+        var claude = Path.Combine(home, ".claude").ToLowerInvariant();
+        if (!IsInside(path, claude))
+        {
+            return false;
+        }
+
+        var rel = path.Length > claude.Length ? path[(claude.Length + 1)..] : "";
+        var parts = rel.Split('\\', StringSplitOptions.RemoveEmptyEntries);
+        return !(parts.Length >= 3 && parts[0] == "projects" && parts[2] == "memory" && parts[1].IndexOfAny(['*', '?', '[']) < 0);
+    }
+
+    /// <summary>Ordner, deren Inhalt Secret ist (für Wildcards und Suchwurzeln).</summary>
+    private static IEnumerable<string> SecretDirectories(IRiskEnvironment env)
+    {
+        var home = env.GetEnvironmentVariable("USERPROFILE") ?? env.GetEnvironmentVariable("HOME");
+        if (home is not null)
+        {
+            yield return Path.Combine(home, ".claude").ToLowerInvariant();
+            yield return Path.Combine(home, ".ssh").ToLowerInvariant();
+            yield return Path.Combine(home, ".claude.json").ToLowerInvariant();
+            yield return Path.Combine(home, ".git-credentials").ToLowerInvariant();
+        }
+
+        if (env.GetEnvironmentVariable("APPDATA") is { } appData)
+        {
+            yield return Path.Combine(appData, "Strata").ToLowerInvariant();
+        }
+
+        if (env.GetEnvironmentVariable("LOCALAPPDATA") is { } local)
+        {
+            yield return Path.Combine(local, "Strata", "launch").ToLowerInvariant();
+        }
+    }
+
+    /// <summary>Suchwurzel (Ordner) ist ein Secret-Ort oder dessen Vorfahre (z. B. Benutzerordner, Laufwerk).</summary>
+    public static bool IsAncestorOfSecretLocation(string raw, IRiskEnvironment? env = null, string? cwd = null)
+    {
+        env ??= SystemRiskEnvironment.Instance;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        var p = ComparablePath(raw, env);
+        var full = Absolute(p, cwd ?? "") ?? p;
+        if (full.IndexOfAny(['*', '?', '[']) >= 0)
+        {
+            full = FixedPrefix(full);
+        }
+
+        return SecretDirectories(env).Any(d => IsInside(d, full));
+    }
+
+    /// <summary>Fester Ordner vor der ersten Wildcard-Komponente eines Glob-Musters (nur bei absolutem Muster).</summary>
+    private static string? GlobRoot(string pattern)
+    {
+        var p = pattern.Replace('/', '\\');
+        if (!(p.Length >= 2 && p[1] == ':') && !p.StartsWith('~') && !p.StartsWith('%') && !p.StartsWith('$') && !p.StartsWith('\\'))
+        {
+            return null;
+        }
+
+        return FixedPrefix(p);
+    }
+
+    private static string FixedPrefix(string path)
+    {
+        var wild = path.IndexOfAny(['*', '?', '[']);
+        if (wild < 0)
+        {
+            return path;
+        }
+
+        var cut = path.LastIndexOf('\\', wild);
+        return cut > 0 ? path[..cut] : (path.Length >= 2 && path[1] == ':' ? path[..2] + "\\" : "");
+    }
+
+    private static string? Absolute(string comparable, string cwd)
+    {
+        try
+        {
+            if (comparable.Length == 0 || comparable.Contains('$') || comparable.Contains('%'))
+            {
+                return null;
+            }
+
+            // Wildcards vorübergehend ersetzen, damit GetFullPath sie nicht ablehnt.
+            var p = comparable;
+            if (Path.IsPathRooted(p) && !(p.StartsWith('\\') && !p.StartsWith("\\\\", StringComparison.Ordinal)))
+            {
+                return CanonicalPath(p.Replace("*", "_s_").Replace("?", "_q_")).Replace("_s_", "*").Replace("_q_", "?").ToLowerInvariant();
+            }
+
+            if (cwd.Length == 0)
+            {
+                return null;
+            }
+
+            var combined = Path.Combine(cwd, p.Replace("*", "_s_").Replace("?", "_q_"));
+            return CanonicalPath(combined).Replace("_s_", "*").Replace("_q_", "?").ToLowerInvariant();
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+    }
+
+    private static Regex? GlobRegex(string glob)
+    {
+        if (glob.IndexOfAny(['*', '?', '[']) < 0)
+        {
+            return null;
+        }
+
+        var sb = new StringBuilder("^");
+        foreach (var c in glob)
+        {
+            sb.Append(c switch
+            {
+                '*' => ".*",
+                '?' => ".",
+                '[' => "[",
+                ']' => "]",
+                _ => Regex.Escape(c.ToString()),
+            });
+        }
+
+        sb.Append('$');
+        try
+        {
+            return new Regex(sb.ToString(), RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(50));
+        }
+        catch (ArgumentException)
+        {
+            return new Regex("^.*$", RegexOptions.CultureInvariant); // kaputtes Muster: im Zweifel trifft es alles
+        }
+    }
+
+    /// <summary>
+    /// Sicherheitsdateien (§11.2; seit Runde 2 auch für Shell-Wörter): jobs.yaml, .githooks\*, .gitleaks.toml,
+    /// .gitleaksignore, .mcp.json, .claude\**, PowerShell-Profile ($PROFILE), .git\config, .git\hooks\*,
+    /// %APPDATA%/%LOCALAPPDATA%\herdr-ha-bridge\**.
+    /// </summary>
+    public static bool IsSecurityFile(string raw, IRiskEnvironment? env = null, string? cwd = null)
+    {
+        env ??= SystemRiskEnvironment.Instance;
+        var p = ComparablePath(raw, env);
+        if (p.Contains("$profile", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var candidates = new List<string> { p };
+        if (cwd is not null && Absolute(p, cwd) is { } abs)
+        {
+            candidates.Add(abs);
+        }
+
+        foreach (var c in candidates)
+        {
+            var parts = c.Split('\\');
+            var basename = Basename(c);
+            if (basename is "jobs.yaml" or "jobs.yml" or ".gitleaks.toml" or ".gitleaksignore" or ".mcp.json"
+                || parts.Contains(".githooks") || parts.Contains(".claude")
+                || (basename.EndsWith(".ps1", StringComparison.Ordinal) && basename.Contains("profile", StringComparison.Ordinal))
+                || GitInternal().IsMatch(c))
+            {
+                return true;
+            }
+
+            foreach (var root in new[] { env.GetEnvironmentVariable("APPDATA"), env.GetEnvironmentVariable("LOCALAPPDATA") })
+            {
+                if (root is not null && IsInside(c, Path.Combine(root, "herdr-ha-bridge").ToLowerInvariant()))
+                {
+                    return true;
+                }
+            }
+
+            if (c.Contains("\\herdr-ha-bridge\\", StringComparison.Ordinal) && c.Contains("appdata", StringComparison.Ordinal))
             {
                 return true;
             }
@@ -897,32 +1443,55 @@ public static partial class RiskClassifier
         return false;
     }
 
-    /// <summary>
-    /// Sicherheitsdateien (§11.2, nur für Write/Edit/NotebookEdit): jobs.yaml, .githooks\*, .gitleaks.toml,
-    /// .gitleaksignore, .mcp.json, .claude\**, PowerShell-Profile, %APPDATA%/%LOCALAPPDATA%\herdr-ha-bridge\**.
-    /// </summary>
-    public static bool IsSecurityFile(string raw, IRiskEnvironment? env = null)
+    /// <summary>N-6: Schreiben eines Skripts zeigt im Push nur den Pfad, Ausführen danach wäre normal → Schreiben hoch.</summary>
+    public static bool IsExecutableScript(string raw)
     {
-        env ??= SystemRiskEnvironment.Instance;
-        var p = ComparablePath(raw, env);
-        var parts = p.Split('\\');
-        var basename = Basename(p);
-        if (basename is "jobs.yaml" or "jobs.yml" or ".gitleaks.toml" or ".gitleaksignore" or ".mcp.json"
-            || parts.Contains(".githooks") || parts.Contains(".claude")
-            || (basename.EndsWith(".ps1", StringComparison.Ordinal) && basename.Contains("profile", StringComparison.Ordinal)))
+        var b = Basename(raw.Trim().Trim('"', '\'').Replace('/', '\\').ToLowerInvariant().TrimEnd('.', ' '));
+        var colon = b.IndexOf(':');
+        if (colon >= 0)
         {
-            return true;
+            b = b[..colon];
         }
 
-        foreach (var root in new[] { env.GetEnvironmentVariable("APPDATA"), env.GetEnvironmentVariable("LOCALAPPDATA") })
+        return b.EndsWith(".ps1", StringComparison.Ordinal) || b.EndsWith(".psm1", StringComparison.Ordinal)
+            || b.EndsWith(".psd1", StringComparison.Ordinal) || b.EndsWith(".sh", StringComparison.Ordinal)
+            || b.EndsWith(".cmd", StringComparison.Ordinal) || b.EndsWith(".bat", StringComparison.Ordinal);
+    }
+
+    /// <summary>M-4.1: Zeichen außerhalb druckbaren ASCII (0x20–0x7E, Tab, Zeilenumbruch) außerhalb von ASCII-Anführungszeichen.</summary>
+    public static bool HasNonAsciiOutsideQuotes(string command)
+    {
+        char? quote = null;
+        foreach (var c in command)
         {
-            if (root is not null && IsInside(p, Path.Combine(root, "herdr-ha-bridge").ToLowerInvariant()))
+            if (quote is { } q)
+            {
+                if (c == q)
+                {
+                    quote = null;
+                }
+
+                continue;
+            }
+
+            if (c is '\'' or '"')
+            {
+                quote = c;
+                continue;
+            }
+
+            if (c is '\t' or '\n' or '\r')
+            {
+                continue;
+            }
+
+            if (c < 0x20 || c > 0x7E)
             {
                 return true;
             }
         }
 
-        return p.Contains("\\herdr-ha-bridge\\", StringComparison.Ordinal) && p.Contains("appdata", StringComparison.Ordinal);
+        return false;
     }
 
     private static string Basename(string path)
@@ -961,6 +1530,26 @@ public static partial class RiskClassifier
 
     [GeneratedRegex(@"\$\{?HOME\}?", RegexOptions.CultureInvariant)]
     private static partial Regex EnvVarBashHome();
+
+    // Bash-Variablen wie $APPDATA, ${LOCALAPPDATA}, $USERPROFILE (Git Bash übernimmt die Windows-Umgebung).
+    [GeneratedRegex(@"\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?", RegexOptions.CultureInvariant)]
+    private static partial Regex EnvVarBash();
+
+    private static readonly HashSet<string> McpWriteWords = new(StringComparer.Ordinal)
+    {
+        "create", "publish", "send", "delete", "update", "write", "set", "remove", "post", "upload", "share", "trash", "move",
+        "rename", "execute", "exec", "run", "insert", "drop", "put", "patch", "save", "edit", "modify", "add", "submit", "invite",
+    };
+
+    // camelCase-Grenzen für die Wortzerlegung (getOrCreate → get_Or_Create)
+    [GeneratedRegex(@"([a-z0-9])([A-Z])", RegexOptions.CultureInvariant)]
+    private static partial Regex McpWordSplit();
+
+    [GeneratedRegex(@"^\d+(\.\d+)?[smhd]?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeoutDuration();
+
+    [GeneratedRegex(@"(^|\\)\.git\\(config|hooks(\\|$))", RegexOptions.CultureInvariant)]
+    private static partial Regex GitInternal();
 
     [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*=", RegexOptions.CultureInvariant)]
     private static partial Regex AssignmentPattern();

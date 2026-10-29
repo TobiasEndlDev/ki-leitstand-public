@@ -210,7 +210,6 @@ public class RiskClassifierTests
     [InlineData("herdr server stop")]
     [InlineData("herdr --session x session stop default")]
     [InlineData("herdr session delete x")]
-    [InlineData("C:\\Windows\\System32\\netsh.exe wlan show")]
     [InlineData("cmd /c \"netsh interface show\"")]
     [InlineData("powershell -NoProfile -Command \"Restart-Computer\"")]
     [InlineData("pwsh -EncodedCommand UgBlAHMAdABhAHIAdAAtAEMAbwBtAHAAdQB0AGUAcgA=")] // "Restart-Computer" kodiert

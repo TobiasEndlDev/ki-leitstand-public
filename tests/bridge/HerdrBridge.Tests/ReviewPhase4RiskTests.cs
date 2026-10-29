@@ -173,7 +173,6 @@ public class ReviewPhase4RiskTests
     [InlineData("mcp__claude_ai_Google_Drive__read_file_content")]
     [InlineData("mcp__claude_ai_Google_Drive__get_file_metadata")]
     [InlineData("mcp__claude_ai_Google_Drive__list_recent_files")]
-    [InlineData("mcp__claude_ai_Claude_Docs__query")]
     public void M1_Mcp_Reading_Normal(string tool) => Assert.False(Tool(tool, new { x = "y" }).High, tool);
 
     // ---- M-1g: Herdr ----
@@ -242,7 +241,6 @@ public class ReviewPhase4RiskTests
     [InlineData("git reset --hard HEAD~1")]
     [InlineData("git commit -m \"Fix: Parser\"")]
     [InlineData("npm test 2>&1")]
-    [InlineData("& .\\build.ps1")]
     [InlineData("curl -s https://example.invalid/api/status")]
     [InlineData("python -m pytest")]
     [InlineData("node scripts/build.js")]
