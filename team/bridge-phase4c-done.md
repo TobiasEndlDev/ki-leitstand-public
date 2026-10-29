@@ -2,7 +2,7 @@
 
 Von: Bridge-Entwickler (P3) · Stand: 29.10.2026 · Branch `bridge-dev` (nicht gepusht, nicht gemergt) · Grundlage: `review/phase4b.md` §2.2–§2.5, `team/bridge-phase4c.md`, approval-v1 §11.4. Vorher `git merge main`.
 
-Kurz: Alle sechs Punkte umgesetzt, gemeinsam für Hook und Bridge (`HerdrBridge.Approval`: `RiskClassifier`, `ShellLexer` unverändert). `dotnet build` 0 Warnungen/0 Fehler, `dotnet test` **754/754** grün (3 Läufe stabil). Nur Unit-Tests, nichts ausgeführt, laufende Bridge und Settings nicht angefasst. Neue Tests: `tests/bridge/HerdrBridge.Tests/ReviewPhase4bRiskTests.cs` (151 Fälle).
+Kurz: Alle sechs Punkte umgesetzt, gemeinsam für Hook und Bridge (`HerdrBridge.Approval`: `RiskClassifier`, `ShellLexer` unverändert). `dotnet build` 0 Warnungen/0 Fehler, `dotnet test` **754/754** grün (3 Läufe stabil). Nur Unit-Tests, nichts ausgeführt, laufende Bridge und Settings nicht angefasst. Neue Tests: `tests/bridge/HerdrBridge.Tests/ReviewPhase4bRiskTests.cs` (154 Fälle).
 
 ---
 
