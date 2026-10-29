@@ -64,8 +64,13 @@ if ($Update) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish (Bridge) fehlgeschlagen (Exit $LASTEXITCODE) - Aufgabe ist gestoppt, alte Version mit Start-ScheduledTask wieder starten." }
     & dotnet publish $HookProject -c Release -o $HookDir --nologo
     if ($LASTEXITCODE -ne 0) { Write-Warning "Hook nicht veröffentlicht (Exit $LASTEXITCODE) - evtl. wartet gerade ein Hook (Datei gesperrt). Später mit -Update wiederholen." }
-    if (-not (Select-String -Path $ConfigFile -Pattern '^jobs:' -Quiet)) {
-        Write-Warning "bridge.yaml hat keinen Abschnitt 'jobs:' - ohne jobs.path sucht die Bridge %APPDATA%\herdr-ha-bridge\jobs.yaml (siehe bridge.example.yaml)."
+    # mqtt-v1 §14.7.2: Katalog nur aus %APPDATA%\herdr-ha-bridge\jobs.yaml (vom Koordinator nach Durchsicht kopiert)
+    $JobsFile = Join-Path $ConfigDir 'jobs.yaml'
+    if (-not (Test-Path $JobsFile)) {
+        Write-Warning "Kein Auftragskatalog: $JobsFile fehlt. Nach Durchsicht aus dem Repo kopieren, dann Bridge neu starten."
+    }
+    if (Select-String -Path $ConfigFile -Pattern '^\s+path:\s*\S' -Quiet) {
+        Write-Warning "bridge.yaml setzt einen Pfad (jobs.path?) - der Katalog soll aus $JobsFile kommen (Review M-2). Bitte prüfen."
     }
     Start-ScheduledTask -TaskName $TaskName -TaskPath $TaskPath
     Write-Host "Update fertig, Aufgabe gestartet. Log: $(Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\logs\herdr-ha-bridge.log')"

@@ -11,56 +11,44 @@ namespace HerdrBridge.Jobs;
 /// <summary>Quelle für jobs.yaml (Datei; in Tests ersetzbar).</summary>
 public interface IJobSource
 {
-    /// <summary>Aktueller Katalog (bei Dateiänderung neu gelesen; bei Fehlern der letzte gültige).</summary>
+    /// <summary>Katalog, einmal beim Start geladen (mqtt-v1 §14.7.2: kein automatisches Neuladen).</summary>
     IReadOnlyList<JobDefinition> Current();
 }
 
+/// <summary>
+/// jobs.yaml aus <c>%APPDATA%\herdr-ha-bridge\jobs.yaml</c> (außerhalb jedes Agenten-Arbeitsordners, M-2).
+/// Wird genau einmal gelesen; Änderungen wirken erst nach einem Neustart der Bridge.
+/// Ungültige Jobs fehlen im Katalog (nicht verfügbar) und erzeugen eine Warnung im Log.
+/// </summary>
 public sealed class FileJobSource(string path, ILogger<FileJobSource> logger) : IJobSource
 {
-    private readonly Lock _gate = new();
-    private DateTime _stamp = DateTime.MinValue;
-    private IReadOnlyList<JobDefinition> _jobs = [];
+    private readonly Lazy<IReadOnlyList<JobDefinition>> _jobs = new(() => Load(path, logger), LazyThreadSafetyMode.ExecutionAndPublication);
 
-    public IReadOnlyList<JobDefinition> Current()
+    public IReadOnlyList<JobDefinition> Current() => _jobs.Value;
+
+    private static IReadOnlyList<JobDefinition> Load(string path, ILogger logger)
     {
-        lock (_gate)
+        try
         {
-            try
+            if (!File.Exists(path))
             {
-                if (!File.Exists(path))
-                {
-                    if (_stamp != DateTime.MinValue || _jobs.Count > 0)
-                    {
-                        logger.LogWarning("jobs.yaml nicht gefunden: {Path} – keine Aufträge", path);
-                    }
-
-                    _stamp = DateTime.MinValue;
-                    _jobs = [];
-                    return _jobs;
-                }
-
-                var stamp = File.GetLastWriteTimeUtc(path);
-                if (stamp == _stamp)
-                {
-                    return _jobs;
-                }
-
-                _stamp = stamp;
-                var result = JobCatalog.Parse(File.ReadAllText(path));
-                foreach (var error in result.Errors)
-                {
-                    logger.LogError("jobs.yaml: {Error}", error);
-                }
-
-                _jobs = result.Jobs;
-                logger.LogInformation("jobs.yaml geladen: {Count} Aufträge", _jobs.Count);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or YamlDotNet.Core.YamlException)
-            {
-                logger.LogError("jobs.yaml nicht lesbar ({Error}) – letzter gültiger Stand bleibt", ex.GetType().Name);
+                logger.LogWarning("jobs.yaml nicht gefunden: {Path} – keine Aufträge", path);
+                return [];
             }
 
-            return _jobs;
+            var result = JobCatalog.Parse(File.ReadAllText(path));
+            foreach (var error in result.Errors)
+            {
+                logger.LogWarning("jobs.yaml: {Error} – Job nicht verfügbar", error);
+            }
+
+            logger.LogInformation("jobs.yaml geladen: {Count} Aufträge aus {Path} (Änderungen erst nach Neustart)", result.Jobs.Count, path);
+            return result.Jobs;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or YamlDotNet.Core.YamlException)
+        {
+            logger.LogError("jobs.yaml nicht lesbar ({Error}) – keine Aufträge", ex.GetType().Name);
+            return [];
         }
     }
 }
@@ -121,7 +109,9 @@ public sealed class JobService(
     public async Task PublishStateAsync(CancellationToken ct)
     {
         var jobs = source.Current();
-        client.Policy = JobCatalog.BuildPolicy(jobs);
+
+        // Ziel eines gerade laufenden Auftrags (N-1) nicht überschreiben.
+        client.Policy = JobCatalog.BuildPolicy(jobs) with { SplitTarget = client.Policy.SplitTarget };
         SessionSnapshot? snapshot = null;
         try
         {
@@ -277,7 +267,8 @@ public sealed class JobService(
 
         try
         {
-            client.Policy = JobCatalog.BuildPolicy(source.Current());
+            // N-1: pane.split nur in genau dem Workspace, den PrepareAsync für diesen Lauf aufgelöst hat.
+            client.Policy = JobCatalog.BuildPolicy(source.Current()) with { SplitTarget = new SplitTarget(workspaceId, job.Workdir) };
             string paneId;
             if (job.Start == JobDefinition.NewAgent)
             {
@@ -320,6 +311,7 @@ public sealed class JobService(
         }
         finally
         {
+            client.Policy = client.Policy with { SplitTarget = null };
             Volatile.Write(ref _running, 0);
         }
     }

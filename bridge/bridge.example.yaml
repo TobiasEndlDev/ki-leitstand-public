@@ -51,9 +51,11 @@ logging:
 
 # Phase 4
 jobs:
-  # Auftragskatalog (Briefing D11). Leer = %APPDATA%\herdr-ha-bridge\jobs.yaml.
-  # Wird bei Änderung der Datei neu gelesen (spätestens nach 30 s bzw. beim nächsten job_run).
-  path: '%USERPROFILE%\Projekte\ki-leitstand\jobs.yaml'
+  # Auftragskatalog (Briefing D11, mqtt-v1 §14.7.2): leer lassen = %APPDATA%\herdr-ha-bridge\jobs.yaml.
+  # Die Datei liegt bewusst außerhalb jedes Agenten-Arbeitsordners (Review M-2). Tobias bzw. der Koordinator
+  # kopiert sie nach Durchsicht aus dem Repo. Gelesen wird einmal beim Start (kein automatisches Neuladen).
+  # Nur für Tests einen anderen Pfad setzen (die Bridge warnt dann im Log).
+  path:
 
 audit:
   # leer = %LOCALAPPDATA%\herdr-ha-bridge\audit (audit-JJJJ-MM.jsonl, approval-v1 §8)

@@ -4,16 +4,23 @@ using System.Text.Json.Nodes;
 
 namespace HerdrApprove;
 
+/// <summary>Weitere PermissionRequest-Hooks vorhanden – Registrierung abgebrochen (approval-v1 §11.3).</summary>
+public sealed class ForeignHookException(IReadOnlyList<string> commands)
+    : Exception("Weitere PermissionRequest-Hooks vorhanden: " + string.Join(" | ", commands))
+{
+    public IReadOnlyList<string> Commands { get; } = commands;
+}
+
 /// <summary>
 /// Ergänzt bzw. entfernt genau einen Eintrag unter <c>hooks.PermissionRequest</c> einer Claude-Code-settings.json
 /// (approval-v1 §4: <c>matcher "*"</c>, <c>type command</c>, <c>timeout 360</c>). Alle anderen Inhalte bleiben
 /// inhaltlich unverändert (Reihenfolge der Schlüssel bleibt; die Einrückung wird einheitlich 2 Leerzeichen).
-/// Erkennung des eigenen Eintrags: Befehl enthält <c>herdr-approve</c>.
+/// Der eigene Eintrag wird am <b>genauen</b> Befehl erkannt (§11.3), nicht per Teilstring. Gibt es weitere
+/// PermissionRequest-Hooks, bricht <see cref="Add"/> ab (ein zweiter erlaubender Hook setzt sich durch, §4).
 /// </summary>
 public static class SettingsEditor
 {
     public const int TimeoutSeconds = 360;
-    private const string Marker = "herdr-approve";
 
     private static readonly JsonSerializerOptions WriteOptions = new()
     {
@@ -26,6 +33,13 @@ public static class SettingsEditor
 
     public static string Add(string json, string exePath)
     {
+        var own = HookCommand(exePath);
+        var foreign = ForeignPermissionHooks(json, exePath);
+        if (foreign.Count > 0)
+        {
+            throw new ForeignHookException(foreign);
+        }
+
         var root = Parse(json);
         var hooks = root["hooks"] as JsonObject;
         if (hooks is null)
@@ -51,26 +65,27 @@ public static class SettingsEditor
             hooks["PermissionRequest"] = list;
         }
 
-        RemoveOwn(list);
+        RemoveOwn(list, own);
         list.Add(new JsonObject
         {
             ["matcher"] = "*",
             ["hooks"] = new JsonArray(new JsonObject
             {
                 ["type"] = "command",
-                ["command"] = HookCommand(exePath),
+                ["command"] = own,
                 ["timeout"] = TimeoutSeconds,
             }),
         });
         return root.ToJsonString(WriteOptions) + Environment.NewLine;
     }
 
-    public static string Remove(string json)
+    /// <summary>Entfernt nur Einträge mit genau dem eigenen Befehl; fremde Hooks bleiben unberührt.</summary>
+    public static string Remove(string json, string exePath)
     {
         var root = Parse(json);
         if (root["hooks"] is JsonObject hooks && hooks["PermissionRequest"] is JsonArray list)
         {
-            RemoveOwn(list);
+            RemoveOwn(list, HookCommand(exePath));
             if (list.Count == 0)
             {
                 hooks.Remove("PermissionRequest");
@@ -80,30 +95,45 @@ public static class SettingsEditor
         return root.ToJsonString(WriteOptions) + Environment.NewLine;
     }
 
-    /// <summary>Weitere (fremde) PermissionRequest-Hooks – Prüfpunkt für den Reviewer (§4: kein zweiter erlaubender Hook).</summary>
-    public static IReadOnlyList<string> ForeignPermissionHooks(string json)
+    /// <summary>Alle PermissionRequest-Hooks, deren Befehl nicht genau der eigene ist (auch unlesbare Einträge).</summary>
+    public static IReadOnlyList<string> ForeignPermissionHooks(string json, string exePath)
     {
+        var own = HookCommand(exePath);
         var result = new List<string>();
-        if (Parse(json)["hooks"] is JsonObject hooks && hooks["PermissionRequest"] is JsonArray list)
+        var root = Parse(json);
+        if (root["hooks"] is not JsonObject hooks || hooks["PermissionRequest"] is not { } node)
         {
-            foreach (var entry in list)
+            return result;
+        }
+
+        if (node is not JsonArray list)
+        {
+            return ["(hooks.PermissionRequest ist keine Liste)"];
+        }
+
+        foreach (var entry in list)
+        {
+            if (entry?["hooks"] is not JsonArray inner)
             {
-                if (entry?["hooks"] is JsonArray inner)
+                result.Add("(Eintrag ohne hooks-Liste)");
+                continue;
+            }
+
+            foreach (var h in inner)
+            {
+                var cmd = CommandOf(h);
+                if (cmd != own)
                 {
-                    foreach (var h in inner)
-                    {
-                        var cmd = h?["command"]?.GetValue<string>() ?? "";
-                        if (!cmd.Contains(Marker, StringComparison.OrdinalIgnoreCase))
-                        {
-                            result.Add(cmd);
-                        }
-                    }
+                    result.Add(cmd ?? "(Hook ohne command)");
                 }
             }
         }
 
         return result;
     }
+
+    private static string? CommandOf(JsonNode? hook) =>
+        hook?["command"] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
     private static JsonObject Parse(string json)
     {
@@ -116,7 +146,7 @@ public static class SettingsEditor
             as JsonObject ?? throw new InvalidDataException("settings.json ist kein JSON-Objekt");
     }
 
-    private static void RemoveOwn(JsonArray list)
+    private static void RemoveOwn(JsonArray list, string own)
     {
         for (var i = list.Count - 1; i >= 0; i--)
         {
@@ -127,8 +157,7 @@ public static class SettingsEditor
 
             for (var j = inner.Count - 1; j >= 0; j--)
             {
-                var cmd = inner[j]?["command"]?.GetValue<string>() ?? "";
-                if (cmd.Contains(Marker, StringComparison.OrdinalIgnoreCase))
+                if (CommandOf(inner[j]) == own)
                 {
                     inner.RemoveAt(j);
                 }

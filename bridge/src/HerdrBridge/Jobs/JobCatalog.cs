@@ -32,6 +32,11 @@ public sealed record JobDefinition(
 /// </summary>
 public static partial class JobCatalog
 {
+    /// <summary>mqtt-v1 §14.7.2 (M-2): feste Listen; alles andere wird beim Laden abgelehnt.</summary>
+    public static readonly IReadOnlySet<string> AllowedKinds = new HashSet<string>(StringComparer.Ordinal) { "claude" };
+
+    public static readonly IReadOnlySet<string> AllowedModes = new HashSet<string>(StringComparer.Ordinal) { "auto", "default", "plan" };
+
     public sealed record LoadResult(IReadOnlyList<JobDefinition> Jobs, IReadOnlyList<string> Errors);
 
     private sealed class FileModel
@@ -103,8 +108,8 @@ public static partial class JobCatalog
 
             var kind = j.Kind ?? model.Defaults?.Kind;
             var mode = j.PermissionMode ?? model.Defaults?.PermissionMode;
-            if (kind is null || !WordPattern().IsMatch(kind)) problems.Add("kind");
-            if (mode is null || !WordPattern().IsMatch(mode)) problems.Add("permission_mode");
+            if (kind is null || !AllowedKinds.Contains(kind)) problems.Add("kind (nur claude)");
+            if (mode is null || !AllowedModes.Contains(mode)) problems.Add("permission_mode (nur auto, default, plan)");
             if (j.Id is not null && !ids.Add(j.Id)) problems.Add("id doppelt");
 
             if (problems.Count > 0)
@@ -134,7 +139,4 @@ public static partial class JobCatalog
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,31}\z", RegexOptions.CultureInvariant)]
     private static partial Regex AgentNamePattern();
-
-    [GeneratedRegex(@"^[a-z][a-z0-9_-]{0,31}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex WordPattern();
 }

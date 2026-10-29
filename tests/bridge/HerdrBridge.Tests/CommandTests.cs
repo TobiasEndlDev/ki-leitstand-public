@@ -41,11 +41,16 @@ public class CommandTests : IAsyncLifetime
         var state = _h.Sink.Messages.Last(m => m.Topic == Topics.StateApprovals).Json;
         Assert.Equal(1, state.GetProperty("count").GetInt32());
         var entry = state.GetProperty("approvals")[0];
-        Assert.Equal(a.Nonce, entry.GetProperty("nonce").GetString());
+        Assert.False(entry.TryGetProperty("nonce", out _)); // approval-v1 §11.1 (H-1)
+        Assert.DoesNotContain(a.Nonce!, _h.Sink.Messages.Last(m => m.Topic == Topics.StateApprovals).Payload);
         Assert.Equal("leitstand-bau/lead", entry.GetProperty("id").GetString());
         Assert.Equal("npm test", entry.GetProperty("summary").GetString());
-        var requested = _h.Sink.Messages.Last(m => m.Topic == Topics.EventApprovalRequested).Json;
+        var requestedMsg = _h.Sink.Messages.Last(m => m.Topic == Topics.EventApprovalRequested);
+        Assert.False(requestedMsg.Retain);
+        var requested = requestedMsg.Json;
         Assert.Equal("normal", requested.GetProperty("risk").GetString());
+        Assert.Equal(a.Nonce, requested.GetProperty("nonce").GetString()); // nur im nicht-retained Ereignis
+        Assert.Equal("w4:p1", requested.GetProperty("pane_id").GetString()); // §14.7.4 (N-4)
 
         var rid = Rid();
         var outcome = await _h.SendAsync(_h.Cmd("approval", _h.Decision(a), rid));
