@@ -20,7 +20,7 @@ public class MutationAllowlistTests
 {
     private static readonly MutationPolicy Policy = new(
         new HashSet<string> { "Auftrag A" }, new HashSet<string> { @"C:\work\a" },
-        [new AgentStartSpec("job-a", "claude", ["--permission-mode", "auto"])], new SplitTarget("w4", @"C:work"));
+        [new AgentStartSpec("job-a", "claude", ["--permission-mode", "auto"])], new SplitTarget("w4", @"C:\work\a"));
 
     private static Dictionary<string, object?> P(params (string K, object? V)[] kv) => kv.ToDictionary(x => x.K, x => x.V);
 
