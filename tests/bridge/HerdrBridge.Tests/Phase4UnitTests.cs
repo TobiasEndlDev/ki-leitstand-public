@@ -198,17 +198,49 @@ public class SettingsEditorTests
     public void Remove_RestoresOriginalContent()
     {
         var added = SettingsEditor.Add(Existing, @"C:\h\herdr-approve.exe");
-        var removed = SettingsEditor.Remove(added);
+        var removed = SettingsEditor.Remove(added, @"C:\h\herdr-approve.exe");
         Assert.True(JsonNode.DeepEquals(JsonNode.Parse(Existing), JsonNode.Parse(removed)));
     }
 
+    private const string Exe = @"C:\h\herdr-approve.exe";
+
+    private static string WithPermissionHook(string command) =>
+        """{"hooks":{"PermissionRequest":[{"matcher":"Bash","hooks":[{"type":"command","command":""" + JsonSerializer.Serialize(command) + "}]}]}}";
+
     [Fact]
-    public void ForeignPermissionHook_Reported()
+    public void N2_ForeignPermissionHook_AbortsAdd()
     {
-        var json = SettingsEditor.Add(
-            """{"hooks":{"PermissionRequest":[{"matcher":"Bash","hooks":[{"type":"command","command":"other-allow.exe"}]}]}}""",
-            @"C:\h\herdr-approve.exe");
-        Assert.Equal(["other-allow.exe"], SettingsEditor.ForeignPermissionHooks(json));
+        var ex = Assert.Throws<ForeignHookException>(() => SettingsEditor.Add(WithPermissionHook("other-allow.exe"), Exe));
+        Assert.Equal(["other-allow.exe"], ex.Commands);
+    }
+
+    [Theory]
+    [InlineData("\"C:/evil/herdr-approve.exe\"")]               // anderer Pfad, gleicher Name
+    [InlineData("powershell -c herdr-approve-allow-all")]     // enthält nur „herdr-approve“
+    [InlineData("\"C:/h/herdr-approve.exe\" --allow")]        // eigener Pfad mit Zusatz
+    public void N2_SubstringMatch_IsForeign_NotSilentlyRemoved(string command)
+    {
+        var json = WithPermissionHook(command);
+        Assert.Throws<ForeignHookException>(() => SettingsEditor.Add(json, Exe));
+        Assert.Equal([command], SettingsEditor.ForeignPermissionHooks(json, Exe));
+        var afterRemove = SettingsEditor.Remove(json, Exe);
+        Assert.Equal([command], SettingsEditor.ForeignPermissionHooks(afterRemove, Exe)); // nicht still gelöscht
+    }
+
+    [Fact]
+    public void N2_OwnExactEntry_IsNotForeign_AndReplaced()
+    {
+        var own = SettingsEditor.Add("{}", Exe);
+        Assert.Empty(SettingsEditor.ForeignPermissionHooks(own, Exe));
+        Assert.Equal(own, SettingsEditor.Add(own, Exe));
+        Assert.NotEmpty(SettingsEditor.ForeignPermissionHooks(own, @"C:\other\herdr-approve.exe"));
+    }
+
+    [Fact]
+    public void N2_MalformedPermissionRequest_IsForeign()
+    {
+        Assert.NotEmpty(SettingsEditor.ForeignPermissionHooks("""{"hooks":{"PermissionRequest":[{"matcher":"*"}]}}""", Exe));
+        Assert.NotEmpty(SettingsEditor.ForeignPermissionHooks("""{"hooks":{"PermissionRequest":{"x":1}}}""", Exe));
     }
 }
 

@@ -7,7 +7,8 @@ namespace HerdrApprove;
 /// Ohne Argumente: liest das Ereignis von stdin, gibt höchstens eine Entscheidung aus (approval-v1 §4), Exit immer 0.
 /// Hilfsmodus für register-approve-hook.ps1 (schreibt nur in die angegebene Ausgabedatei):
 ///   herdr-approve --settings-add &lt;ein.json&gt; &lt;aus.json&gt; &lt;pfad-zur-exe&gt;
-///   herdr-approve --settings-remove &lt;ein.json&gt; &lt;aus.json&gt;
+///   herdr-approve --settings-remove &lt;ein.json&gt; &lt;aus.json&gt; &lt;pfad-zur-exe&gt;
+/// Exit 3 bei fremden PermissionRequest-Hooks (Abbruch, nichts geschrieben).
 /// </summary>
 public static class Program
 {
@@ -72,20 +73,26 @@ public static class Program
                 case "--settings-add" when args.Length == 4:
                     File.WriteAllText(args[2], SettingsEditor.Add(ReadOrEmpty(args[1]), args[3]), new UTF8Encoding(false));
                     break;
-                case "--settings-remove" when args.Length == 3:
-                    File.WriteAllText(args[2], SettingsEditor.Remove(ReadOrEmpty(args[1])), new UTF8Encoding(false));
+                case "--settings-remove" when args.Length == 4:
+                    File.WriteAllText(args[2], SettingsEditor.Remove(ReadOrEmpty(args[1]), args[3]), new UTF8Encoding(false));
                     break;
                 default:
-                    Console.Error.WriteLine("Aufruf: herdr-approve --settings-add <ein> <aus> <exe> | --settings-remove <ein> <aus>");
+                    Console.Error.WriteLine("Aufruf: herdr-approve --settings-add <ein> <aus> <exe> | --settings-remove <ein> <aus> <exe>");
                     return 2;
             }
 
-            foreach (var foreign in SettingsEditor.ForeignPermissionHooks(File.ReadAllText(args[2])))
+            return 0;
+        }
+        catch (ForeignHookException ex)
+        {
+            // approval-v1 §11.3: abbrechen statt warnen; Ausgabedatei wird nicht geschrieben.
+            Console.Error.WriteLine("ABBRUCH: weitere PermissionRequest-Hooks vorhanden (approval-v1 §4/§11.3):");
+            foreach (var cmd in ex.Commands)
             {
-                Console.Error.WriteLine("WARNUNG: weiterer PermissionRequest-Hook vorhanden (approval-v1 §4 prüfen): " + foreign);
+                Console.Error.WriteLine("  " + cmd);
             }
 
-            return 0;
+            return 3;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.Text.Json.JsonException)
         {
