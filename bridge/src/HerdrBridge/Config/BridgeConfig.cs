@@ -128,7 +128,7 @@ public sealed class AgentsConfig
 
 public sealed class JobsConfig
 {
-    /// <summary>Pfad zu jobs.yaml (Umgebungsvariablen erlaubt). Leer → %APPDATA%herdr-ha-bridgejobs.yaml.</summary>
+    /// <summary>Pfad zu jobs.yaml (Umgebungsvariablen erlaubt). Leer (Vorgabe, mqtt-v1 §14.7.2) → %APPDATA%\herdr-ha-bridge\jobs.yaml.</summary>
     public string? Path { get; set; }
 
     public string ResolvedPath => string.IsNullOrWhiteSpace(Path)

@@ -110,7 +110,17 @@ public static class Program
         services.AddSingleton(sp => new ApprovalService(sp.GetRequiredService<ApprovalStore>(), sp.GetRequiredService<BridgeHub>(),
             sp.GetRequiredService<IAuditLog>(), sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<ApprovalService>>(),
             herdrSocketPath: NamedPipeHerdrTransport.ResolveSocketPath(config.Herdr.SocketPath).Path));
-        services.AddSingleton<IJobSource>(sp => new FileJobSource(config.Jobs.ResolvedPath, sp.GetRequiredService<ILogger<FileJobSource>>()));
+        services.AddSingleton<IJobSource>(sp =>
+        {
+            var logger = sp.GetRequiredService<ILogger<FileJobSource>>();
+            if (!string.IsNullOrWhiteSpace(config.Jobs.Path))
+            {
+                // mqtt-v1 §14.7.2: Vorgabe ist %APPDATA%\herdr-ha-bridge\jobs.yaml (außerhalb jedes Agenten-Arbeitsordners).
+                logger.LogWarning("jobs.path gesetzt ({Path}) – abweichend von der Vorgabe; nur für Tests verwenden", config.Jobs.ResolvedPath);
+            }
+
+            return new FileJobSource(config.Jobs.ResolvedPath, logger);
+        });
         services.AddSingleton<JobService>();
         services.AddSingleton<StrataMonitor>();
         services.AddSingleton(sp =>
