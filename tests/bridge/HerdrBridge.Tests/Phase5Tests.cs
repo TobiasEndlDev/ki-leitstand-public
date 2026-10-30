@@ -193,6 +193,7 @@ public class Phase5Tests : IAsyncLifetime
         { "zu-gross-0001", JsonSerializer.Serialize(Proposal("zu-gross-0001")) + new string(' ', 4100),
             ProposalValidator.TooLarge },
         { "kaputt-json01", "{\"id\":", ProposalValidator.BadJson },
+        { "prompt-201-01", Proposal("prompt-201-01", text: new string('a', 201)), ProposalValidator.Schema }, // M-1 (§15.9 Nr. 1)
     };
 
     [Theory]
@@ -392,5 +393,55 @@ public class Phase5Tests : IAsyncLifetime
         await SetAiAsync(LocalAiStatus.Resting, "bereit");
         await TickAsync();
         Assert.Single(Prompts());
+    }
+
+    // ---------- Review Phase 5 (mqtt-v1 §15.9) ----------
+
+    [Fact]
+    public async Task N1_TargetOnOtherPane_TargetNotRunning()
+    {
+        Outbox("vorschlag-0001");
+        await TickAsync(scan: true);
+        var a = await _h.WaitOpenAsync();
+        var now = _h.Time.GetUtcNow();
+        // worker geschlossen, neue Pane mit gleichem Label (w4:p3)
+        await _h.Hub.PublishAgentsNowAsync(
+        [
+            new("w4:p3", Worker, true, "Leitstand Bau", "worker", "claude", AgentState.Idle, now, true, null),
+            new("w4:p1", LeitstandId, true, "leitstand", "leitstand", "claude", AgentState.Idle, now, true, null),
+        ], CancellationToken.None);
+        var outcome = await DecideAsync(a);
+        Assert.Equal(("rejected", CmdReasons.TargetNotRunning), (outcome!.Result, outcome.Reason));
+        Assert.Empty(Prompts());
+    }
+
+    [Fact]
+    public async Task N2_ReparsePoint_RejectedAsSchema()
+    {
+        var target = Path.Combine(_h.WorkRoot, "ziel.json");
+        File.WriteAllText(target, JsonSerializer.Serialize(Proposal("link-0000001")));
+        try
+        {
+            File.CreateSymbolicLink(Path.Combine(_dir, "outbox", "link-0000001.json"), target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return; // ohne Symlink-Recht (kein Entwicklermodus) nicht prüfbar
+        }
+
+        await TickAsync(scan: true);
+        Assert.Contains(_h.Audit.Entries, e => e.Event == AuditEvents.ProposalRejected && e.Reason == ProposalValidator.Schema);
+        Assert.Empty(_h.Store.OpenNormal());
+    }
+
+    [Fact]
+    public async Task N3_MoveFails_NoApproval()
+    {
+        File.WriteAllText(Path.Combine(_dir, "outbox", ".done"), "kein Ordner"); // Verschieben nach .done/ scheitert
+        var file = Outbox("vorschlag-0001");
+        await TickAsync(scan: true);
+        Assert.Empty(_h.Store.OpenNormal());
+        Assert.True(File.Exists(file));
+        Assert.DoesNotContain(_h.Sink.Messages, m => m.Topic == Topics.EventApprovalRequested);
     }
 }

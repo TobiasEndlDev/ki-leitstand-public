@@ -23,3 +23,11 @@ Stand: 30.10.2026 · Branch `bridge-dev` · Bridge **0.5.0** · Tests **783 grü
 - Echte `%APPDATA%\herdr-ha-bridge\bridge.yaml` nicht angefasst: Koordinator muss `leitstand:` (mit `dir`) ergänzen, sonst bleibt alles `aus`.
 - HA-Seite: Recorder-Ausschluss `sensor.leitstand_report`, nie an Assist exponieren.
 - Kein Live-Test (nur Fake-Herdr, Dry-Run mit totem Socket-Pfad).
+
+## Nachbesserung Review Phase 5 (mqtt-v1 v1.3.3 §15.9, Schema v1.1)
+
+Tests **787 grün** (+4 in `Phase5Tests.cs`).
+- **M-1:** `prompt_agent`-`text` > 200 Zeichen → `schema` (`ProposalValidator.MaxPromptText`). Test: Theorie-Zeile `prompt-201-01`.
+- **N-1:** `ProposalInfo.TargetPane` = Pane des Ziels beim Anlegen; beim Ausführen andere Pane → `target_not_running`. Test `N1_TargetOnOtherPane_TargetNotRunning`.
+- **N-2:** Reparse-Point → `schema`; Lesen per Stream höchstens 4 KB + 1 Byte (größer → `too_large`). Test `N2_ReparsePoint_RejectedAsSchema` **lief hier nicht wirklich**: ohne Symlink-Recht (kein Entwicklermodus) kehrt er früh zurück. Die Leselänge prüft weiter die Zeile `too_large`.
+- **N-3:** Gültige Datei zuerst nach `.done/`, dann Freigabe. Scheitert das Verschieben → keine Freigabe, Datei bleibt liegen (neuer Versuch beim nächsten Abgleich). Lehnt der Speicher danach ab (`too_many`/`rate_limited`), wandert die Datei von `.done/` nach `.rejected/`. Test `N3_MoveFails_NoApproval`.
