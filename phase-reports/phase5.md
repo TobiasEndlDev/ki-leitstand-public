@@ -61,7 +61,7 @@ Bevor ein Agent loslegte, hat der Koordinator geprüft, ob Claude Code 2.1.292 g
 - Werkzeugaufrufe außerhalb der Allowlist: keine beobachtet. Der Modus `dontAsk` lehnt sie ohnehin ab, Beleg ist der abgelehnte Lesezugriff auf `../jobs.yaml` im Machbarkeitstest.
 - Nicht gemessen: HA-Antwortzeit p95, während der Leitstand aktiv ist.
 
-**Review:** In Phase 5 ist noch keines gelaufen, die Entscheidung liegt bei Tobias (§5).
+**Review:** `review/phase5.md` (kurz, gezielt, nach Tobias' Entscheidung): **kein Befund „hoch“**, 1 mittel, 4 niedrig. Alle sind behoben, siehe §7.
 
 ## 3. Abweichungen
 - Die Abnahme hat 8 statt 20 Szenarien (F-9). Die Injection-Fälle sind auf 1 echte Probe plus 1 Schemafall reduziert.
@@ -77,8 +77,20 @@ Bevor ein Agent loslegte, hat der Koordinator geprüft, ob Claude Code 2.1.292 g
 6. Es gilt weiter, was der Bericht zu Phase 4 nennt (B4/P8, H-1-Rest, Heuristik der Hochrisiko-Liste).
 
 ## 5. Offen / Entscheidung Tobias
-- **Review:** Das Briefing verlangt einen frischen Reviewer nach Phase 5. Vorschlag: ein **kurzer, gezielter Review** nur der neuen Teile (Outbox-Prüfung, Allowlist §15.5, Ausführung freigegebener Vorschläge), mit begrenztem Umfang. Alternative: auslassen und als Restrisiko führen.
+- Review erledigt (§7).
 - Danach: „Phase 5 freigegeben. Push.“
 
 ## 6. Git
 `main` enthält die Verträge, den Leitstand, Bridge 0.5.0 (Merge `cdbbcd8`), zwei Korrekturen, die HA-Übergaben und diesen Bericht. Der Push kommt erst nach der Freigabe, mit gitleaks und ohne `--force`.
+
+## 7. Nachtrag: Review und Nachbesserung (30.10.2026, vormittags)
+
+| Befund | Stufe | Behebung |
+|---|---|---|
+| M-1 Freigegebener Vorschlagstext länger als der Push zeigt (500 statt 200) | mittel | `prompt_agent`-Text höchstens 200 Zeichen (Schema v1.1, Bridge-Prüfung, `CLAUDE.md`). **Live geprüft:** 201 Zeichen → `proposal_rejected schema` |
+| N-1 Ziel nur an die Agent-ID gebunden | niedrig | `pane_id` des Ziels wird gespeichert und beim Ausführen verglichen → `target_not_running` |
+| N-2 Größe vor dem Lesen am Link gemessen | niedrig | Reparse-Points abgelehnt, Lesen höchstens 4 KB + 1 Byte. Der Test lief hier ohne Symlink-Recht nur verkürzt |
+| N-3 Gesehene Vorschläge nur im Speicher | niedrig | erst nach `.done/` verschieben, dann die Freigabe anlegen |
+| N-4 Rechte des Leitstands | niedrig | Start mit `--setting-sources project`, `outbox/.done` und `.rejected` gesperrt. **Geprüft:** Herdr erkennt den Leitstand weiter, ein Lagebericht lief |
+
+Vertrag: mqtt-v1 **v1.3.3** §15.9. Bridge: 787 Tests grün, gemergt (`3bcbe64`) und installiert.
