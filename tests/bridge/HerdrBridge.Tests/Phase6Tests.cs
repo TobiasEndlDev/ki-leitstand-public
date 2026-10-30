@@ -79,17 +79,20 @@ public class Phase6Tests
     }
 
     [Fact]
-    public void PatternFile_HasPriority_InvalidLineSkipped()
+    public void PatternFile_Additive_DisableClass_InvalidLineSkipped()
     {
         var file = Path.Combine(Path.GetTempPath(), "sp-" + Guid.NewGuid().ToString("N") + ".txt");
-        File.WriteAllText(file, "# eigene\nfirma\\tFIRMA-[0-9]{6}\nkaputt\t([\n".Replace("\\t", "\t"));
+        File.WriteAllText(file, "# eigene\nfirma\tFIRMA-[0-9]{6}\n!env_line\nkaputt\t([\n");
         try
         {
             var logs = new List<string>();
             var patterns = SecretPatterns.Load(file, logs.Add);
-            Assert.Equal(["firma"], patterns.Select(p => p.Class).ToArray());
+            // Standardmuster gelten weiter (Datei ergänzt nur), !env_line schaltet genau diese Klasse ab.
+            var expected = SecretPatterns.Defaults.Select(p => p.Class).Where(c => c != "env_line").Append("firma").ToArray();
+            Assert.Equal(expected, patterns.Select(p => p.Class).ToArray());
             Assert.Single(logs);
             Assert.NotEmpty(SecretPatterns.Scan("Code FIRMA-123456", patterns));
+            Assert.NotEmpty(SecretPatterns.Scan("x " + FakeGithub, patterns));
             Assert.Same(SecretPatterns.Defaults, SecretPatterns.Load(file + ".fehlt", logs.Add));
         }
         finally
@@ -99,11 +102,12 @@ public class Phase6Tests
     }
 
     [Fact]
-    public void ExampleFile_EqualsDefaults()
+    public void ExampleFile_ListsDefaults_OnlyAsComments()
     {
-        var example = Path.Combine(AppContext.BaseDirectory, "secret-patterns.example.txt");
-        var norm = (string s) => string.Join("\n", s.Replace("\r\n", "\n").Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#')));
-        Assert.Equal(norm(SecretPatterns.DefaultText), norm(File.ReadAllText(example)));
+        var lines = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "secret-patterns.example.txt")).Replace("\r\n", "\n").Split('\n');
+        Assert.All(lines.Where(l => l.Length > 0), l => Assert.StartsWith("#", l)); // ergänzt nichts, schaltet nichts ab
+        var defaults = SecretPatterns.DefaultText.Replace("\r\n", "\n").Split('\n').Where(l => l.Length > 0 && !l.StartsWith('#'));
+        Assert.All(defaults, d => Assert.Contains("# " + d, lines));
     }
 
     // ---------- herdr-mask ----------

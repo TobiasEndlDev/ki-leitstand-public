@@ -12,7 +12,7 @@ public sealed record SecretHit(string Class, int Index, int Length);
 
 /// <summary>
 /// Muster-Bibliothek für <c>herdr-secret-guard</c> und <c>herdr-mask</c> (secret-guard v1 §3).
-/// Standardmuster im Code; die Datei <c>%APPDATA%\herdr-ha-bridge\secret-patterns.txt</c> hat Vorrang (ersetzt die Standardmuster).
+/// Standardmuster im Code gelten immer; die Datei <c>%APPDATA%herdr-ha-bridgesecret-patterns.txt</c> ergänzt sie (Zeile <c>!klasse</c> schaltet eine Standardklasse ab).
 /// </summary>
 public static class SecretPatterns
 {
@@ -37,7 +37,7 @@ public static class SecretPatterns
 
     public static IReadOnlyList<SecretPattern> Defaults { get; } = Parse(DefaultText, _ => { });
 
-    /// <summary>Musterdatei (Vorrang) oder Standardmuster. Ungültige Zeilen → überspringen, <paramref name="log"/> (ohne Inhalt).</summary>
+    /// <summary>Standardmuster plus Musterdatei (additiv). Ungültige Zeilen → überspringen, <paramref name="log"/> (ohne Inhalt).</summary>
     public static IReadOnlyList<SecretPattern> Load(string? file, Action<string> log)
     {
         file ??= DefaultFile;
@@ -48,8 +48,9 @@ public static class SecretPatterns
                 return Defaults;
             }
 
-            var patterns = Parse(File.ReadAllText(file), log);
-            return patterns.Count > 0 ? patterns : Defaults;
+            var disabled = new HashSet<string>(StringComparer.Ordinal);
+            var extra = Parse(File.ReadAllText(file), log, disabled);
+            return extra.Count == 0 && disabled.Count == 0 ? Defaults : [.. Defaults.Where(p => !disabled.Contains(p.Class)), .. extra];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -58,7 +59,7 @@ public static class SecretPatterns
         }
     }
 
-    public static IReadOnlyList<SecretPattern> Parse(string text, Action<string> log)
+    public static IReadOnlyList<SecretPattern> Parse(string text, Action<string> log, ISet<string>? disabled = null)
     {
         var result = new List<SecretPattern>();
         var lineNo = 0;
@@ -68,6 +69,12 @@ public static class SecretPatterns
             var line = raw.TrimStart(' ');
             if (line.Length == 0 || line.StartsWith('#'))
             {
+                continue;
+            }
+
+            if (line.StartsWith('!') && disabled is not null && line[1..].Trim() is { Length: > 0 } off)
+            {
+                disabled.Add(off);
                 continue;
             }
 

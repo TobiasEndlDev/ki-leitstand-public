@@ -19,5 +19,8 @@ Es gab keinen Modellaufruf (`num_turns 0`, Kosten 0). Das Format JSON `decision:
 ## Abweichungen / Hinweise
 1. Live-Test mit `claude -p` statt einer interaktiven Sitzung in einer Herdr-Test-Session: Für den Hook spielt Herdr keine Rolle, und so lief kein Agent dauerhaft. Einen normalen Prompt habe ich live nicht geschickt, um Kontingent zu sparen. Der Durchlass ist am Exe direkt belegt (keine Ausgabe, Exit 0).
 2. Claude Code zeigt nach der Sperre den **Originalprompt lokal** an („Original prompt: …“). Er wird nicht gesendet, steht aber im Terminal und ggf. im Herdr-Scrollback.
-3. Die Musterdatei ersetzt die Standardmuster vollständig (nicht ergänzend). Zum Erweitern die Vorlage kopieren. Bitte bestätigen.
+3. ~~Musterdatei ersetzt~~ → geändert, siehe Nachtrag.
 4. Die Klasse „secrets.yaml-Inhalte“ ist nur über key_value/env_line abgedeckt (z. B. `mqtt_password: …`). Ein beliebiges `name: wert` ohne Schlüsselwort blockiert nicht, weil das zu viele Fehlalarme gäbe.
+
+## Nachtrag (Koordinator zu Hinweis 3)
+Die Musterdatei ist jetzt **additiv**. Die Standardmuster gelten immer, eigene Zeilen ergänzen sie, und eine unvollständige Datei kann den Schutz nicht abschalten. Eine Zeile `!klasse` schaltet gezielt eine Standardklasse ab. In der Vorlage stehen die Standardmuster nur noch als Kommentar. Tests `PatternFile_Additive_DisableClass_InvalidLineSkipped` und `ExampleFile_ListsDefaults_OnlyAsComments`, 811 grün.
