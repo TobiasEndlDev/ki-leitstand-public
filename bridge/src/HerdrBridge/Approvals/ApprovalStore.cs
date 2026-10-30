@@ -443,4 +443,6 @@ public static class ApprovalPayloads
 }
 
 /// <summary>Vorschlag aus <c>leitstand/outbox</c> (contracts/leitstand-outbox.schema.json), geprüft.</summary>
-public sealed record ProposalInfo(string Id, string Type, string Target, string Route, string DataClass, string Reason);
+/// <param name="TargetPane">prompt_agent: Herdr-Pane des Ziels beim Anlegen (mqtt-v1 §15.9 Nr. 2).</param>
+public sealed record ProposalInfo(string Id, string Type, string Target, string Route, string DataClass, string Reason,
+    string? TargetPane = null);

@@ -51,6 +51,9 @@ public static partial class ProposalValidator
 {
     public const int MaxBytes = 4096;
 
+    /// <summary>Schema v1.1 / mqtt-v1 §15.9 Nr. 1 (M-1): so viel zeigt der Push.</summary>
+    public const int MaxPromptText = 200;
+
     public const string TooLarge = "too_large";
     public const string NotUtf8 = "not_utf8";
     public const string BadJson = "bad_json";
@@ -132,6 +135,7 @@ public static partial class ProposalValidator
                 && Len(reason) is >= 1 and <= 300
                 && values["risk"] == "low"
                 && (type != "note" || target == "tobias")
+                && (type != "prompt_agent" || Len(text) <= MaxPromptText)
                 && !(route == "cloud" && dataClass == "rot");
             if (!ok)
             {

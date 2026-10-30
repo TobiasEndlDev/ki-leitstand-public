@@ -542,13 +542,14 @@ public sealed class LeitstandService : BackgroundService
     {
         var name = Path.GetFileName(file);
         var stem = Path.GetFileNameWithoutExtension(file);
-        byte[] bytes;
-        var length = new FileInfo(file).Length;
-        bytes = length > ProposalValidator.MaxBytes ? [] : await File.ReadAllBytesAsync(file, ct).ConfigureAwait(false);
-
         string? reason;
         ProposalValidator.Proposal? proposal = null;
-        if (length > ProposalValidator.MaxBytes)
+        if (File.GetAttributes(file).HasFlag(FileAttributes.ReparsePoint))
+        {
+            reason = ProposalValidator.Schema; // mqtt-v1 §15.9 Nr. 3: kein Link
+        }
+        else if (await ReadAtMostAsync(file, ProposalValidator.MaxBytes + 1, ct).ConfigureAwait(false) is var bytes
+                 && bytes.Length > ProposalValidator.MaxBytes)
         {
             reason = ProposalValidator.TooLarge;
         }
@@ -564,50 +565,80 @@ public sealed class LeitstandService : BackgroundService
             (proposal, reason) = ProposalValidator.Validate(bytes, stem, agentIds, LeitstandId, jobIds);
         }
 
-        if (proposal is not null)
+        if (proposal is not null && proposal.Info.Type == "note")
         {
-            _seenProposals.Add(proposal.Info.Id);
-            if (proposal.Info.Type == "note")
+            _notes.Insert(0, (_time.GetUtcNow(), proposal.Info.Id, ForeignText.Clean(proposal.Text, 500) ?? "-"));
+            if (_notes.Count > MaxNotes)
             {
-                _notes.Insert(0, (_time.GetUtcNow(), proposal.Info.Id, ForeignText.Clean(proposal.Text, 500) ?? "-"));
-                if (_notes.Count > MaxNotes)
-                {
-                    _notes.RemoveRange(MaxNotes, _notes.Count - MaxNotes);
-                }
+                _notes.RemoveRange(MaxNotes, _notes.Count - MaxNotes);
             }
-            else
+        }
+        else if (proposal is not null && _store.OpenProposalCount() >= ApprovalStore.MaxOpenProposals)
+        {
+            reason = ProposalValidator.TooMany;
+        }
+        else if (proposal is not null)
+        {
+            // §15.9 Nr. 2: Pane des Ziels merken; Nr. 4: zuerst nach .done/, dann Freigabe (scheitert Move → keine Freigabe).
+            var info = proposal.Info with
             {
-                var leitstand = FindLeitstand();
-                var status = _store.OpenProposalCount() >= ApprovalStore.MaxOpenProposals
-                    ? CreateStatus.TooManyProposals
-                    : await _approvals.RequestProposalAsync(LeitstandId, leitstand?.Workspace ?? _config!.WorkspaceLabel,
-                        leitstand?.Label ?? _config!.PaneLabel, proposal.Info, proposal.Text,
-                        TimeSpan.FromSeconds(_config!.ProposalTtlSeconds), ct).ConfigureAwait(false);
-                reason = status switch
-                {
-                    CreateStatus.Created => null,
-                    CreateStatus.AgentLimit => CmdReasons.RateLimited,
-                    _ => ProposalValidator.TooMany,
-                };
+                TargetPane = proposal.Info.Type == "prompt_agent"
+                    ? _hub.CurrentAgents?.FirstOrDefault(a => a.Id == proposal.Info.Target)?.PaneId
+                    : null,
+            };
+            var done = Move(file, ".done");
+            _seenProposals.Add(info.Id);
+            var leitstand = FindLeitstand();
+            var status = await _approvals.RequestProposalAsync(LeitstandId, leitstand?.Workspace ?? _config!.WorkspaceLabel,
+                leitstand?.Label ?? _config!.PaneLabel, info, proposal.Text, TimeSpan.FromSeconds(_config!.ProposalTtlSeconds), ct)
+                .ConfigureAwait(false);
+            if (status == CreateStatus.Created)
+            {
+                _audit.Write(new AuditEntry(AuditEvents.ProposalReceived, AgentId: info.Target, Tool: info.Type, Summary: "proposal " + info.Id));
+                return;
             }
+
+            reason = status == CreateStatus.AgentLimit ? CmdReasons.RateLimited : ProposalValidator.TooMany;
+            Reject(name, info.Type, reason);
+            Move(done, ".rejected");
+            return;
         }
 
         if (reason is null)
         {
-            _audit.Write(new AuditEntry(AuditEvents.ProposalReceived, AgentId: proposal!.Info.Target, Tool: proposal.Info.Type,
+            _seenProposals.Add(proposal!.Info.Id);
+            _audit.Write(new AuditEntry(AuditEvents.ProposalReceived, AgentId: proposal.Info.Target, Tool: proposal.Info.Type,
                 Summary: "proposal " + proposal.Info.Id));
-        }
-        else
-        {
-            _audit.Write(new AuditEntry(AuditEvents.ProposalRejected, Tool: proposal?.Info.Type, Summary: "file " + ForeignText.Clean(name, 80),
-                Reason: reason));
-            _logger.LogInformation("Vorschlag {File} abgelehnt: {Reason}", ForeignText.Clean(name, 80), reason);
+            Move(file, ".done");
+            return;
         }
 
-        Move(file, reason is null ? ".done" : ".rejected");
+        Reject(name, proposal?.Info.Type, reason);
+        Move(file, ".rejected");
     }
 
-    private void Move(string file, string sub)
+    private void Reject(string name, string? type, string reason)
+    {
+        _audit.Write(new AuditEntry(AuditEvents.ProposalRejected, Tool: type, Summary: "file " + ForeignText.Clean(name, 80), Reason: reason));
+        _logger.LogInformation("Vorschlag {File} abgelehnt: {Reason}", ForeignText.Clean(name, 80), reason);
+    }
+
+    /// <summary>Höchstens <paramref name="max"/> Bytes über einen Stream (§15.9 Nr. 3), nie die ganze Datei.</summary>
+    private static async Task<byte[]> ReadAtMostAsync(string file, int max, CancellationToken ct)
+    {
+        await using var fs = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+        var buffer = new byte[max];
+        var total = 0;
+        int n;
+        while (total < max && (n = await fs.ReadAsync(buffer.AsMemory(total, max - total), ct).ConfigureAwait(false)) > 0)
+        {
+            total += n;
+        }
+
+        return buffer[..total];
+    }
+
+    private string Move(string file, string sub)
     {
         var dir = Path.Combine(Outbox, sub);
         Directory.CreateDirectory(dir);
@@ -618,6 +649,7 @@ public sealed class LeitstandService : BackgroundService
         }
 
         File.Move(file, dest);
+        return dest;
     }
 
     // ---------- Ausführung nach „Einmal erlauben“ (§15.5, approval-v1 §12 Nr. 3) ----------
@@ -647,7 +679,8 @@ public sealed class LeitstandService : BackgroundService
         }
 
         var agent = _hub.CurrentAgents?.FirstOrDefault(a => a.Id == p.Target);
-        if (agent is null || agent.Id == LeitstandId)
+        // §15.9 Nr. 2: andere Pane als beim Anlegen (Agent geschlossen, neue Pane mit gleichem Label) → nicht ausführen.
+        if (agent is null || agent.Id == LeitstandId || agent.PaneId != p.TargetPane)
         {
             return CmdOutcome.Reject(CmdReasons.TargetNotRunning);
         }
