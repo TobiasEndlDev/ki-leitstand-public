@@ -27,7 +27,8 @@ public sealed class CommandProcessor(
     IAuditLog audit,
     TimeProvider time,
     ILogger<CommandProcessor> logger,
-    RequestIdStore? requestIds = null)
+    RequestIdStore? requestIds = null,
+    Leitstand.LeitstandService? leitstand = null)
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan MaxFuture = TimeSpan.FromSeconds(60);
@@ -176,8 +177,18 @@ public sealed class CommandProcessor(
             }
 
             case CmdActions.LeitstandAsk:
-                // bis Phase 5 (cmd.schema.json)
-                return CmdOutcome.Reject(CmdReasons.NotEnabled);
+                // Phase 5 (mqtt-v1 §15.4): ohne Leitstand-Konfiguration weiter not_enabled.
+                if (leitstand is null)
+                {
+                    return CmdOutcome.Reject(CmdReasons.NotEnabled);
+                }
+
+                if (!_limiter.TryAcquire(cmd.Action))
+                {
+                    return CmdOutcome.Reject(CmdReasons.RateLimited);
+                }
+
+                return await leitstand.AskAsync(cmd, ct).ConfigureAwait(false);
 
             default: // local_ai_mode
             {

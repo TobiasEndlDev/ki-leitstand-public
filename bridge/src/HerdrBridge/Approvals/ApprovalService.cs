@@ -348,7 +348,37 @@ public sealed class ApprovalService : BackgroundService
         _audit.Write(new AuditEntry(AuditEvents.DecisionReceived, ApprovalId: approval!.Id, RequestId: cmd.RequestId, AgentId: approval.AgentId,
             Tool: approval.Tool, Summary: approval.Summary, Outcome: outcome, Action: cmd.Action));
         await OnResolvedAsync(approval, ct).ConfigureAwait(false);
+        if (outcome == ApprovalOutcomes.Allowed && approval.Proposal is not null)
+        {
+            // approval-v1 §12 Nr. 3: genau den angezeigten Vorschlag ausführen; Ergebnis als cmd_result, keine Wiederholung.
+            return ProposalExecutor is { } execute
+                ? await execute(approval, cmd, ct).ConfigureAwait(false)
+                : CmdOutcome.Fail(CmdReasons.NotEnabled);
+        }
+
         return CmdOutcome.Ok(outcome);
+    }
+
+    /// <summary>Phase 5: führt einen freigegebenen Vorschlag aus (gesetzt vom Leitstand-Dienst).</summary>
+    public Func<Approval, Command, CancellationToken, Task<CmdOutcome>>? ProposalExecutor { get; set; }
+
+    /// <summary>Vorschlag des Leitstands als Freigabe-Anfrage veröffentlichen (approval-v1 §12). Nicht im Hook-Pfad.</summary>
+    public async Task<CreateStatus> RequestProposalAsync(string requesterId, string workspace, string label, ProposalInfo proposal, string text,
+        TimeSpan ttl, CancellationToken ct)
+    {
+        var tool = proposal.Type == "run_job" ? "Vorschlag: Auftrag starten" : "Vorschlag: Prompt an Agent";
+        var (status, approval) = _store.TryCreateProposal(requesterId, workspace, label, proposal, tool, text, ttl);
+        if (status != CreateStatus.Created)
+        {
+            return status;
+        }
+
+        _audit.Write(new AuditEntry(AuditEvents.ApprovalRequested, ApprovalId: approval!.Id, AgentId: requesterId, Tool: tool, Summary: text));
+        _logger.LogInformation("Vorschlag {Proposal} als Freigabe {Id} angelegt ({Type})", proposal.Id, approval.Id, proposal.Type);
+        await PublishStateAsync(ct).ConfigureAwait(false);
+        await _hub.PublishEventAsync(Topics.EventApprovalRequested, ApprovalPayloads.Requested(approval, _time.GetUtcNow()), ct)
+            .ConfigureAwait(false);
+        return status;
     }
 
     private async Task PublishHighRiskAsync(AgentView? agent, string tool, string summary, string group, CancellationToken ct)

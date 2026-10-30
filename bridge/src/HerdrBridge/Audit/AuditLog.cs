@@ -16,6 +16,13 @@ public static class AuditEvents
     public const string CmdReceived = "cmd_received";
     public const string CmdRejected = "cmd_rejected";
     public const string CmdExecuted = "cmd_executed";
+
+    // Phase 5 (mqtt-v1 §15.6)
+    public const string ProposalReceived = "proposal_received";
+    public const string ProposalRejected = "proposal_rejected";
+    public const string ProposalExecuted = "proposal_executed";
+    public const string TriggerSent = "trigger_sent";
+    public const string AnswerPublished = "answer_published";
 }
 
 /// <summary>Eine Audit-Zeile (approval-v1 §8). Kein <c>tool_input</c> außer <c>summary</c>, keine Secrets.</summary>

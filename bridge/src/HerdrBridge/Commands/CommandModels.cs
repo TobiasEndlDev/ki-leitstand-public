@@ -34,6 +34,7 @@ public static class CmdReasons
     public const string AlreadyResolved = "already_resolved";
     public const string UnknownTarget = "unknown_target";
     public const string TargetNotRunning = "target_not_running";
+    public const string TargetBusy = "target_busy";
     public const string UnknownJob = "unknown_job";
     public const string UnknownParam = "unknown_param";
     public const string JobPrecondition = "job_precondition";

@@ -123,6 +123,7 @@ public static class Program
         });
         services.AddSingleton<JobService>();
         services.AddSingleton<StrataMonitor>();
+        services.AddSingleton<Leitstand.LeitstandService>();
         services.AddSingleton(sp =>
         {
             var processor = ActivatorUtilities.CreateInstance<CommandProcessor>(sp);
@@ -153,6 +154,7 @@ public static class Program
         services.AddHostedService(sp => sp.GetRequiredService<StrataMonitor>());
         services.AddHostedService(sp => sp.GetRequiredService<ApprovalService>());
         services.AddHostedService(sp => sp.GetRequiredService<JobService>());
+        services.AddHostedService(sp => sp.GetRequiredService<Leitstand.LeitstandService>());
         services.AddHostedService(sp => sp.GetRequiredService<CommandDispatcher>());
     }
 

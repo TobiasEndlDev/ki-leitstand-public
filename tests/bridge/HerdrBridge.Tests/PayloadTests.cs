@@ -154,9 +154,12 @@ public class DiscoveryTests
                 "homeassistant/select/herdr_bridge/agents_job/config",
                 "homeassistant/button/herdr_bridge/agents_job_run/config",
                 "homeassistant/select/herdr_bridge/local_ai_mode/config",
+                "homeassistant/sensor/herdr_bridge/leitstand_report/config",
+                "homeassistant/text/herdr_bridge/leitstand_question/config",
+                "homeassistant/button/herdr_bridge/leitstand_ask/config",
             ],
             Entities.Select(e => e.Topic).ToArray());
-        Assert.DoesNotContain(Entities, e => e.Component is "text");
+        Assert.Equal(["leitstand_question"], Entities.Where(e => e.Component is "text").Select(e => e.ObjectId).ToArray()); // v1.3 §15.2
     }
 
     [Theory]

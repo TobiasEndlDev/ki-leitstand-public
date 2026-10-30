@@ -64,3 +64,14 @@ audit:
 state:
   # leer = %LOCALAPPDATA%\herdr-ha-bridge\state (request_ids 24 h, übersteht Neustarts; approval-v1 §10.8)
   directory:
+
+# Phase 5 (mqtt-v1 §15). Abschnitt weglassen = Leitstand-Funktionen aus (herdr/state/leitstand status: aus).
+leitstand:
+  dir: '%USERPROFILE%\Projekte\ki-leitstand\leitstand'   # Arbeitsordner mit reports/, outbox/, answers/
+  workspace_label: leitstand    # Agent-ID leitstand/leitstand (§15.1)
+  pane_label: leitstand
+  outbox_scan_s: 30             # Abgleich zusätzlich zur Dateiüberwachung
+  blocked_after_s: 120          # Auslöser „ereignis“: blocked ohne offene Freigabe
+  lage_interval_s: 1800         # Auslöser „lage“, solange ein Agent arbeitet
+  question_timeout_s: 600       # danach „Keine Antwort (Zeitlimit)“
+  proposal_ttl_s: 1800          # Vorschläge als Freigabe (approval-v1 §12)

@@ -157,6 +157,9 @@ public sealed class BridgeHub
 
     public BridgeInfo Info => _info;
 
+    /// <summary>Zuletzt veröffentlichter Strata-Zustand (Phase 5: Auslöser, Leitstand-Status).</summary>
+    public LocalAiState LocalAi => Volatile.Read(ref _localAi);
+
     /// <summary>Nach jeder Strata-Abfrage (alle 30 s) – also „alle 30 s und bei Änderung“.</summary>
     public async Task SetLocalAiAsync(LocalAiState state, CancellationToken ct)
     {

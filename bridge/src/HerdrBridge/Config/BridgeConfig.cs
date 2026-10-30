@@ -15,6 +15,9 @@ public sealed class BridgeConfig
     public AuditConfig Audit { get; set; } = new();
     public StateConfig State { get; set; } = new();
 
+    /// <summary>Phase 5 (mqtt-v1 §15). Fehlt der Abschnitt: Leitstand-Funktionen aus, Status <c>aus</c>.</summary>
+    public LeitstandConfig? Leitstand { get; set; }
+
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
 
@@ -45,6 +48,14 @@ public sealed class BridgeConfig
         if (Agents.MaxAgents is < 1 or > 500) errors.Add("agents.max_agents (1..500)");
         if (ContainsPlaceholder(Mqtt.Host)) errors.Add("mqtt.host enthält noch einen Platzhalter");
         if (ContainsPlaceholder(Strata.CliPath)) errors.Add("strata.cli_path enthält noch einen Platzhalter");
+        if (Leitstand is { } ls)
+        {
+            if (string.IsNullOrWhiteSpace(ls.Dir) || ContainsPlaceholder(ls.Dir)) errors.Add("leitstand.dir");
+            if (string.IsNullOrWhiteSpace(ls.WorkspaceLabel) || string.IsNullOrWhiteSpace(ls.PaneLabel)) errors.Add("leitstand.workspace_label/pane_label");
+            if (ls.OutboxScanSeconds < 5 || ls.BlockedAfterSeconds < 10 || ls.LageIntervalSeconds < 60 || ls.QuestionTimeoutSeconds < 30
+                || ls.ProposalTtlSeconds < 60) errors.Add("leitstand.*_s zu klein");
+        }
+
         if (errors.Count > 0)
         {
             throw new InvalidDataException("bridge.yaml ungültig: " + string.Join(", ", errors));
@@ -171,4 +182,32 @@ public sealed class LoggingConfig
     public string ResolvedDirectory => string.IsNullOrWhiteSpace(Directory)
         ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "herdr-ha-bridge", "logs")
         : Environment.ExpandEnvironmentVariables(Directory);
+}
+
+/// <summary>Leitstand-Sitzung (mqtt-v1 §15). Zeiten nach §15.4 bzw. approval-v1 §12.</summary>
+public sealed class LeitstandConfig
+{
+    /// <summary>Arbeitsordner des Leitstands (Umgebungsvariablen erlaubt), mit reports/, outbox/, answers/.</summary>
+    public string Dir { get; set; } = "";
+
+    public string WorkspaceLabel { get; set; } = "leitstand";
+
+    public string PaneLabel { get; set; } = "leitstand";
+
+    [YamlMember(Alias = "outbox_scan_s")]
+    public int OutboxScanSeconds { get; set; } = 30;
+
+    [YamlMember(Alias = "blocked_after_s")]
+    public int BlockedAfterSeconds { get; set; } = 120;
+
+    [YamlMember(Alias = "lage_interval_s")]
+    public int LageIntervalSeconds { get; set; } = 1800;
+
+    [YamlMember(Alias = "question_timeout_s")]
+    public int QuestionTimeoutSeconds { get; set; } = 600;
+
+    [YamlMember(Alias = "proposal_ttl_s")]
+    public int ProposalTtlSeconds { get; set; } = 1800;
+
+    public string ResolvedDir => Environment.ExpandEnvironmentVariables(Dir);
 }

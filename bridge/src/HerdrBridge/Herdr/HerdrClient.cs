@@ -23,6 +23,33 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
         set => Volatile.Write(ref _policy, value);
     }
 
+    private string? _leitstandPane;
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Target, string Text), byte> _approvedPrompts = new();
+
+    /// <summary>Pane des Leitstands (mqtt-v1 §15.5 a): dorthin nur Auslöser-Vorlagen (<see cref="Leitstand.TriggerText"/>).</summary>
+    public string? LeitstandPane
+    {
+        get => Volatile.Read(ref _leitstandPane);
+        set => Volatile.Write(ref _leitstandPane, value);
+    }
+
+    /// <summary>Freigegebener Vorschlag (§15.5 b): genau dieser Text an genau dieses Ziel, einmal.</summary>
+    public void ApprovePromptOnce(string target, string text) => _approvedPrompts[(target, text)] = 0;
+
+    /// <summary>
+    /// Prompt-Allowlist: Leitstand-Pane nur mit Vorlage; sonst ein einmal freigegebener Vorschlag
+    /// oder ein Job-Prompt aus jobs.yaml.
+    /// </summary>
+    internal bool PromptAllowed(string target, string text)
+    {
+        if (LeitstandPane is { } leitstand && target == leitstand)
+        {
+            return Leitstand.TriggerText.IsValid(text);
+        }
+
+        return _approvedPrompts.TryRemove((target, text), out _) || Policy.Prompts.Contains(text);
+    }
+
     /// <summary>agent_stop: genau eine Esc-Taste (D11).</summary>
     public Task SendEscAsync(string paneId, CancellationToken ct) =>
         RequestAsync(HerdrMethods.AgentSendKeys, new Dictionary<string, object?> { ["target"] = paneId, ["keys"] = new[] { "esc" } }, ct);
@@ -105,7 +132,7 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
     /// <summary>Eine Anfrage, eine Verbindung. Liefert das <c>result</c>-Objekt.</summary>
     public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, TimeSpan? timeoutOverride = null)
     {
-        HerdrMethods.EnsureAllowed(method, parameters, Policy);
+        HerdrMethods.EnsureAllowed(method, parameters, Policy, PromptAllowed);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(timeoutOverride ?? requestTimeout);

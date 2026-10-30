@@ -45,7 +45,8 @@ public static class HerdrMethods
     }
 
     /// <summary>Lesend ohne Prüfung, schreibend nur mit passenden Argumenten.</summary>
-    public static void EnsureAllowed(string method, object parameters, MutationPolicy policy)
+    /// <param name="promptCheck">Phase 5 (mqtt-v1 §15.5): ersetzt die Prompt-Prüfung (Ziel, Text); null = nur Job-Prompts.</param>
+    public static void EnsureAllowed(string method, object parameters, MutationPolicy policy, Func<string, string, bool>? promptCheck = null)
     {
         if (Allowed.Contains(method))
         {
@@ -62,7 +63,8 @@ public static class HerdrMethods
             AgentSendKeys => Keys(p, "target", "keys") && NonEmpty(p, "target")
                 && p["keys"] is string[] { Length: 1 } keys && keys[0] == "esc",
             AgentPrompt => Keys(p, "target", "text") && NonEmpty(p, "target")
-                && p["text"] is string text && policy.Prompts.Contains(text),
+                && p["text"] is string text
+                && (promptCheck?.Invoke((string)p["target"]!, text) ?? policy.Prompts.Contains(text)),
             PaneSplit => Keys(p, "workspace_id", "direction", "focus", "cwd") && NonEmpty(p, "workspace_id")
                 && p["direction"] is "right" && p["focus"] is false
                 && p["cwd"] is string cwd && policy.Workdirs.Contains(cwd)

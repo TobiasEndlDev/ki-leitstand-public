@@ -79,6 +79,7 @@ public static class Discovery
         }, AvailabilityKind.BridgeAndHerdr)),
 
         .. Phase4(bridgeVersion, options),
+        .. Phase5(bridgeVersion),
     ];
 
     // request_id aus Zeitstempel in Mikrosekunden (Schema: ^[A-Za-z0-9_-]{8,64}$), ts mit Zeitzone (utcnow().isoformat()).
@@ -167,6 +168,46 @@ public static class Discovery
             w.WriteString("state_topic", Topics.StateLocalAi);
             w.WriteString("value_template", LocalAiModeValueTemplate);
             WriteOptions(w, ["Aus", "Bereit"]);
+        }, AvailabilityKind.Bridge));
+    }
+
+    private const string LeitstandValueTemplate =
+        "{{ value_json.report_ts if value_json.v == 1 and value_json.report_ts is defined and value_json.report_ts else None }}";
+
+    private const string LeitstandAttributesTemplate =
+        "{{ {'summary': value_json.summary, 'details_path': value_json.details_path, 'status': value_json.status, "
+        + "'last_question': value_json.last_question, 'last_answer': value_json.last_answer, 'answer_ts': value_json.answer_ts, "
+        + "'pending': value_json.pending, 'notes': value_json.notes} | tojson if value_json.v == 1 else {} | tojson }}";
+
+    internal static string LeitstandAskTemplate =>
+        "{{ {'v': 1, 'action': 'leitstand_ask', 'request_id': " + RequestIdExpr("ask-") + ", 'ts': " + TsExpr
+        + ", 'question': states('text.leitstand_question')} | tojson }}";
+
+    /// <summary>mqtt-v1 §15.2 (+ §15.7 notes). Recorder-Ausschluss und „nie an Assist“ stellt HA ein.</summary>
+    private static IEnumerable<Entity> Phase5(string version)
+    {
+        yield return new("sensor", "leitstand_report", Build(version, "sensor", "leitstand_report", "Leitstand – Bericht", w =>
+        {
+            w.WriteString("state_topic", Topics.StateLeitstand);
+            w.WriteString("value_template", LeitstandValueTemplate);
+            w.WriteString("device_class", "timestamp");
+            w.WriteString("json_attributes_topic", Topics.StateLeitstand);
+            w.WriteString("json_attributes_template", LeitstandAttributesTemplate);
+        }, AvailabilityKind.Bridge));
+
+        yield return new("text", "leitstand_question", Build(version, "text", "leitstand_question", "Leitstand – Frage", w =>
+        {
+            w.WriteString("command_topic", Topics.UiLeitstandQuestion);
+            w.WriteBoolean("retain", false);
+            w.WriteNumber("max", 500);
+            w.WriteString("mode", "text");
+        }, AvailabilityKind.Bridge));
+
+        yield return new("button", "leitstand_ask", Build(version, "button", "leitstand_ask", "Leitstand fragen", w =>
+        {
+            w.WriteString("command_topic", Topics.CommandPrefix + "leitstand_ask");
+            w.WriteString("command_template", LeitstandAskTemplate);
+            w.WriteBoolean("retain", false);
         }, AvailabilityKind.Bridge));
     }
 

@@ -36,6 +36,9 @@ public sealed class Approval
     public required DateTimeOffset CreatedAt { get; init; }
     public required DateTimeOffset ExpiresAt { get; init; }
 
+    /// <summary>Phase 5: Vorschlag des Leitstands (approval-v1 §12); null bei Hook-Freigaben.</summary>
+    public ProposalInfo? Proposal { get; init; }
+
     /// <summary>null solange offen.</summary>
     public string? Outcome { get; internal set; }
 
@@ -57,6 +60,7 @@ public enum CreateStatus
     Created,
     TooManyOpen,
     AgentLimit,
+    TooManyProposals,
 }
 
 /// <summary>
@@ -68,6 +72,7 @@ public sealed class ApprovalStore
     public const int MaxOpen = 10;
     public const int MaxPerAgentPerHour = 30;
     public const int MaxOpenHighRisk = 50;
+    public const int MaxOpenProposals = 3;
     public static readonly TimeSpan HighRiskTtl = TimeSpan.FromMinutes(30);
     private static readonly TimeSpan ResolvedRetention = TimeSpan.FromHours(24);
     private const int MaxResolved = 2000;
@@ -117,6 +122,65 @@ public sealed class ApprovalStore
             };
             _all[approval.Id] = approval;
             return (CreateStatus.Created, approval);
+        }
+    }
+
+    /// <summary>Vorschlag als Freigabe (approval-v1 §12): eigene TTL, höchstens 3 offen, risk normal.</summary>
+    public (CreateStatus Status, Approval? Approval) TryCreateProposal(string requesterId, string workspace, string label, ProposalInfo proposal,
+        string tool, string text, TimeSpan ttl)
+    {
+        lock (_gate)
+        {
+            var open = _all.Values.Where(a => a.IsOpen && a.Risk == ApprovalRisk.Normal).ToList();
+            if (open.Count(a => a.Proposal is not null) >= MaxOpenProposals)
+            {
+                return (CreateStatus.TooManyProposals, null);
+            }
+
+            if (open.Count >= MaxOpen)
+            {
+                return (CreateStatus.TooManyOpen, null);
+            }
+
+            if (!_perAgent.TryAcquire(requesterId))
+            {
+                return (CreateStatus.AgentLimit, null);
+            }
+
+            var now = _time.GetUtcNow();
+            var approval = new Approval
+            {
+                Id = Guid.NewGuid().ToString("D"),
+                Nonce = NewNonce(),
+                Risk = ApprovalRisk.Normal,
+                AgentId = requesterId,
+                Workspace = workspace,
+                Label = label,
+                Tool = tool,
+                Summary = text,
+                CreatedAt = now,
+                ExpiresAt = now + ttl,
+                Proposal = proposal,
+            };
+            _all[approval.Id] = approval;
+            return (CreateStatus.Created, approval);
+        }
+    }
+
+    public int OpenProposalCount()
+    {
+        lock (_gate)
+        {
+            return _all.Values.Count(a => a.IsOpen && a.Proposal is not null);
+        }
+    }
+
+    /// <summary>Offene Freigabe-Anfrage oder Hochrisiko-Hinweis dieses Agenten (mqtt-v1 §15.4, Auslöser „wartet“).</summary>
+    public bool HasOpenFor(string agentId)
+    {
+        lock (_gate)
+        {
+            return _all.Values.Any(a => a.IsOpen && a.Proposal is null && a.AgentId == agentId);
         }
     }
 
@@ -324,6 +388,18 @@ public static class ApprovalPayloads
         WriteEntry(w, a, withNonce: a.Risk == ApprovalRisk.Normal);
         w.WriteNullableString("pane_id", a.PaneId); // mqtt-v1 §14.7.4 (N-4)
         w.WriteString("risk", a.Risk);
+        if (a.Proposal is { } p)
+        {
+            // approval-v1 §12 Nr. 1
+            w.WriteString("source", "leitstand");
+            w.WriteString("proposal_id", p.Id);
+            w.WriteString("proposal_type", p.Type);
+            w.WriteString("target", p.Target);
+            w.WriteString("route", p.Route);
+            w.WriteString("data_class", p.DataClass);
+            w.WriteString("reason", p.Reason);
+        }
+
         w.WriteEndObject();
     });
 
@@ -339,6 +415,12 @@ public static class ApprovalPayloads
         w.WriteNullableString("label", a.Label);
         w.WriteString("tool", a.Tool);
         w.WriteString("risk", a.Risk);
+        if (a.Proposal is { } p)
+        {
+            w.WriteString("source", "leitstand");
+            w.WriteString("proposal_id", p.Id);
+        }
+
         w.WriteEndObject();
     });
 
@@ -359,3 +441,6 @@ public static class ApprovalPayloads
         w.WriteString("expires_at", Iso.Format(a.ExpiresAt));
     }
 }
+
+/// <summary>Vorschlag aus <c>leitstand/outbox</c> (contracts/leitstand-outbox.schema.json), geprüft.</summary>
+public sealed record ProposalInfo(string Id, string Type, string Target, string Route, string DataClass, string Reason);

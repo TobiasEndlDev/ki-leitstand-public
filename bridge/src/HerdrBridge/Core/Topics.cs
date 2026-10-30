@@ -23,6 +23,11 @@ public static class Topics
     public const string UiAgentsTarget = "herdr/ui/agents_target";
     public const string UiAgentsJob = "herdr/ui/agents_job";
 
+    // Phase 5 (mqtt-v1 §15.2)
+    public const string StateLeitstand = "herdr/state/leitstand";
+    public const string EventLeitstandAnswer = "herdr/event/leitstand_answer";
+    public const string UiLeitstandQuestion = "herdr/ui/leitstand_question";
+
     public const string Online = "online";
     public const string Offline = "offline";
 }
