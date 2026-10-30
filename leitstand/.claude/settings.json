@@ -1,0 +1,32 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Bash(herdr agent list)",
+      "Bash(herdr agent list *)",
+      "Bash(herdr agent get *)",
+      "Bash(herdr agent read *)",
+      "Bash(herdr pane read *)",
+      "Bash(herdr api snapshot)",
+      "Bash(herdr api snapshot *)",
+      "Read(./**)",
+      "Read(~/Projekte/ki-leitstand/AI-ROUTING.md)",
+      "Read(~/Projekte/ki-leitstand/jobs.yaml)",
+      "Read(~/Projekte/ki-leitstand/contracts/leitstand-outbox.schema.json)",
+      "Edit(./outbox/**)",
+      "Edit(./reports/**)",
+      "Edit(./answers/**)"
+    ],
+    "deny": [
+      "WebFetch",
+      "WebSearch",
+      "Bash(herdr agent prompt *)",
+      "Bash(herdr agent start *)",
+      "Bash(herdr agent send-keys *)",
+      "Bash(herdr pane send-keys *)",
+      "Bash(git *)",
+      "Bash(curl *)"
+    ]
+  },
+  "enableAllProjectMcpServers": false
+}

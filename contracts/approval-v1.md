@@ -1,6 +1,6 @@
 # Freigabe-Vertrag v1 – Hook `herdr-approve` ↔ Bridge ↔ HA
 
-Stand: 28.10.2026 · **v1.1** (§11, Review Phase 4) · v1.0.1 (§10 Nachtrag Koordinator) · v1.0 (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
+Stand: 30.10.2026 · **v1.2** (§12 Leitstand-Vorschläge) · v1.1 (§11, Review Phase 4) · v1.0.1 (§10 Nachtrag Koordinator) · v1.0 (Phase 4, freigegeben von Tobias am 28.10.2026: F-4 bis F-8) · Eigentümer: Koordinator · gehört zu `contracts/mqtt-v1.md` (ab v1.1) und `contracts/cmd.schema.json`
 
 Grundlage: Briefing D9, D10, §8 (Grundsätze 2–3), Phase 4 Punkt 4, Anhang A. Hook-Format geprüft gegen die Claude-Code-Doku (Hooks, Ereignis `PermissionRequest`, Stand 28.10.2026). Claude Code 2.1.292 installiert. **Der Bridge-Entwickler prüft das Ausgabeformat zusätzlich live** mit einem Test-Agenten in einer eigenen Herdr-Test-Session.
 
@@ -159,3 +159,11 @@ Pfade werden vor dem Vergleich normalisiert: `Path.GetFullPath`, Endpunkte und L
 - §11.1 „Freigaben erfordern die Nonce aus dem Push“ gilt nur, solange **kein Agent unbemerkt in HA schreiben kann**. Über `ha_config_set_automation` ließe sich eine Automation anlegen, die die Nonce aus `approval_requested` zurückschickt. Gegenmaßnahme: Ask-Regeln in Tobias' globalen Claude-Code-Einstellungen für **alle schreibenden** ha-mcp-Werkzeuge (Liste in `local/settings-ask-ha.md`), dazu `deny` für `mcp__HA__ha_get_camera_image` (D14). Jeder Agent fragt dann vor jeder HA-Änderung am Terminal (mit Hook: Hochrisiko, nur am Terminal).
 - Offene Härtung: ha-mcp mit eigenem Benutzer ohne Admin-Rechte. Später: ein Wächter, der meldet, wenn außer `agenten_freigabe_aktion_vom_handy` eine Automation oder ein Skript `herdr/cmd` bzw. `approval_requested` enthält.
 - §9 ergänzt: Ein Agent kann eine Datei schreiben (Freigabe zeigt nur den Pfad) und danach ausführen. Skript- und Konfigurationsdateien sind deshalb hoch (§11.2, Runde 2).
+
+## 12. Änderung v1.2 (Phase 5 – Vorschläge des Leitstands; 30.10.2026)
+
+1. **Gleicher Kanal:** Ein gültiger Vorschlag (`prompt_agent`, `run_job`; mqtt-v1 §15.3) wird eine Freigabe-Anfrage mit eigener `approval_id` und `nonce`, veröffentlicht als `herdr/event/approval_requested` mit zusätzlich `source: "leitstand"`, `proposal_id`, `proposal_type`, `target`, `route`, `data_class`, `reason`. `tool` = `Vorschlag: Prompt an Agent` bzw. `Vorschlag: Auftrag starten`. `summary` = der volle `text` (≤ 500 Zeichen; HA kürzt im Push wie gehabt auf 200, der volle Text steht im Dashboard). `risk: "normal"`. Die Entscheidung kommt wie gehabt über `herdr/cmd/approval` mit Nonce aus der Push-Aktions-ID.
+2. **TTL 30 min** statt 300 s (Vorschläge sind nicht zeitkritisch). Danach `approval_resolved` mit `expired`. Höchstens 3 offene Vorschläge.
+3. **Ausführung:** `allowed` → die Bridge führt genau den angezeigten Vorschlag aus (mqtt-v1 §15.5) und veröffentlicht `approval_resolved` mit `allowed`. Scheitert die Ausführung (Ziel beschäftigt, verschwunden, Job nicht verfügbar), steht der Grund im Audit und als `cmd_result`. Die Bridge wiederholt nichts.
+4. **Hochrisiko:** Vorschläge sind nie Hochrisiko-Freigaben. Der Ziel-Agent fragt beim Ausführen selbst nach seinen eigenen Regeln (inklusive Hook und Hochrisiko-Liste).
+5. **Grundsatz §8 Nr. 1:** Der Leitstand liest fremde Inhalte und löst nichts aus. Erst Tobias' Tippen macht aus einem Vorschlag eine Handlung.

@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://ki-leitstand.invalid/contracts/leitstand-outbox.schema.json",
+  "title": "Leitstand-Vorschlag (leitstand/outbox/<id>.json), Vertrag v1",
+  "description": "v1.0 (Phase 5, 30.10.2026, F-9 bis F-12). Eine Datei = ein Vorschlag = eine Handlung. Die Bridge prüft jede Datei gegen dieses Schema und die Zusatzregeln in mqtt-v1 §15.3. Gültige Vorschläge vom Typ prompt_agent und run_job werden zu Freigabe-Anfragen (approval-v1, Kanal aus Phase 4); note wird nur angezeigt. Ungültige Dateien werden abgelehnt und ins Audit geschrieben. Dateiname ohne .json muss gleich id sein.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["id", "type", "target", "text", "route", "data_class", "reason", "risk"],
+  "properties": {
+    "id": { "type": "string", "pattern": "^[A-Za-z0-9_-]{8,64}$" },
+    "type": { "enum": ["prompt_agent", "run_job", "note"] },
+    "target": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "description": "prompt_agent: stabile Agent-ID <workspace>/<label> (mqtt-v1 §5.2). run_job: Job-id aus jobs.yaml. note: \"tobias\"."
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500,
+      "description": "prompt_agent: der Prompt, den die Bridge nach Freigabe unverändert sendet. run_job: kurze Begründung für Tobias. note: die Notiz."
+    },
+    "route": { "enum": ["local", "cloud"] },
+    "data_class": { "enum": ["grün", "gelb", "rot"] },
+    "reason": { "type": "string", "minLength": 1, "maxLength": 300 },
+    "risk": { "const": "low" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "type": { "const": "note" } } },
+      "then": { "properties": { "target": { "const": "tobias" } } }
+    },
+    {
+      "if": { "properties": { "route": { "const": "cloud" } } },
+      "then": { "properties": { "data_class": { "not": { "const": "rot" } } } }
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 # MQTT-Vertrag v1 – herdr-ha-bridge ↔ Home Assistant
 
-Stand: 28.10.2026 · **v1.2** (§14.7 Review; Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
+Stand: 30.10.2026 · **v1.3** (§15 Phase 5; v1.2 = §14.7 Review; Phase 4: §14 freigegeben von Tobias am 28.10.2026; Phase 3: v1.0 freigegeben von Tobias am 28.10.2026, v1.0.1 = Klarstellungen des Koordinators, siehe §13) · Eigentümer: Koordinator · Änderungen nur durch den Koordinator, versioniert, mit Nachricht an Bridge-Entwickler und HA-Agent.
 
 Geprüft gegen: Herdr 0.9.4-preview.2026-10-14 (Protokoll 22, `contracts/herdr-api.schema.json`), Strata 0.2.7 (`contracts/strata-control.md`), HA Core 2026.10.4 mit Mosquitto 7.1.2.
 
@@ -379,3 +379,62 @@ Zusätzlich zu den sieben lesenden Methoden: `agent.read` (nur `source: visible`
 2. **Job-Katalog** (M-2): Die Bridge liest `jobs.yaml` aus `%APPDATA%\herdr-ha-bridge\jobs.yaml` (außerhalb jedes Agenten-Arbeitsordners). Tobias bzw. der Koordinator kopiert ihn nach Durchsicht aus dem Repo. `kind` nur `claude`; `permission_mode` nur `auto`, `default` oder `plan`. Alles andere wird beim Laden abgelehnt (Job nicht verfügbar, Log-Warnung). Die Datei wird nicht mehr automatisch neu geladen; Änderungen wirken nach einem Neustart der Bridge.
 3. Die Freigabe-Zeile (`requires`/`marker`) bleibt als Schutz gegen versehentliches Starten. Sie ist **keine Sicherheitsgrenze**: Ein Agent kann sie selbst schreiben. Die Sicherheitsgrenze ist Tobias' Tippen auf „Auftrag starten“ mit Bestätigungsdialog (zusammen mit der Ask-Regel aus approval-v1 §11.1).
 4. N-1: Die Bridge prüft beim `pane.split` zusätzlich, dass `workspace_id` zum Workspace gehört, den sie für diesen Job aufgelöst hat. N-4: `approval_requested` enthält zusätzlich `pane_id` (Herdr-Pane-ID); HA zeigt sie klein im Push.
+
+## 15. Erweiterung v1.3 (Phase 5 – Leitstand)
+
+Freigegeben am 30.10.2026 (F-9 bis F-12). Vorschläge: `contracts/leitstand-outbox.schema.json`. Freigabe der Vorschläge: approval-v1 §12. Machbarkeit am 30.10.2026 geprüft: Claude Code 2.1.292 gegen Strata (`/v1/messages`, Qwen IQ2_XS 64K) ruft Werkzeuge echt auf und schreibt Bericht und Outbox (66 s für einen Lagebericht).
+
+### 15.1 Leitstand-Sitzung
+
+- Herdr-Workspace-Label `leitstand`, Pane-Label `leitstand` → Agent-ID `leitstand/leitstand`. Arbeitsordner `ki-leitstand/leitstand` (Bridge-Konfiguration `leitstand.dir`, kein fest eingebauter Pfad).
+- Start nur durch Tobias mit `leitstand/start-leitstand.ps1` (F-12). Die Bridge startet, stoppt und schließt die Sitzung nie.
+- Der Leitstand erscheint wie jeder Agent in `herdr/state/agents`. Er löst selbst **keine** Auslöser aus (§15.4) und ist kein Ziel für `prompt_agent`, `agent_stop` oder Jobs.
+
+### 15.2 Neue und geänderte Topics
+
+| Topic | Richtung | retained | Inhalt |
+|---|---|---|---|
+| `herdr/state/leitstand` | Bridge → HA | ja | `{v:1, ts, status, report_ts, summary, details_path, last_question, last_answer, answer_ts, pending}` (siehe unten) |
+| `herdr/event/leitstand_answer` | Bridge → HA | nein | `{v:1, ts, request_id, question, text}` – HA schickt die Antwort als Push |
+| `herdr/event/approval_requested` | Bridge → HA | nein | zusätzlich für Vorschläge, siehe approval-v1 §12 (`source: "leitstand"`) |
+| `herdr/cmd/leitstand_ask` | HA → Bridge | nein | ab jetzt aktiv (vorher `not_enabled`), Schema unverändert |
+
+`herdr/state/leitstand`:
+- `status`: `aus` (Modus „Aus“, F-10) · `nicht_verbunden` (kein Agent `leitstand/leitstand` in Herdr) · `bereit` (Agent idle/done, Strata `bereit`/`ruht`) · `arbeitet` (Agent working) · `wartet_auf_ki` (Auslöser liegt vor, Strata `beschäftigt` oder `lädt`) · `unbekannt`.
+- `report_ts`, `summary`, `details_path`: neuester Bericht aus `reports/`. `summary` = Abschnitt „Kurzfassung“ (erste Absätze bis zur nächsten Überschrift), gekürzt auf 600 Zeichen, Steuerzeichen entfernt. `details_path` relativ zum Leitstand-Ordner.
+- `last_question`, `last_answer` (≤ 1000 Zeichen), `answer_ts`: letzte Frage und Antwort.
+- `pending`: Liste der offenen Auslöser-Arten (`ereignis`, `lage`, `frage`), höchstens drei Einträge.
+- Entities (Discovery): `sensor.leitstand_report` (Zustand = `report_ts` als `timestamp`, Attribute `summary`, `details_path`, `status`, `last_question`, `last_answer`, `answer_ts`; Recorder-Ausschluss), `text.leitstand_question` (nur UI, `command_topic: herdr/ui/leitstand_question`, max 500), `button.leitstand_ask` (`command_topic: herdr/cmd/leitstand_ask`, `command_template` mit Frage, `utcnow()` und ID). Nie an Assist exponieren.
+
+### 15.3 Outbox (Vorschläge)
+
+Die Bridge überwacht `outbox/*.json` (Dateisystem-Ereignis plus Abgleich alle 30 s). Je Datei:
+1. Größe ≤ 4 KB, UTF-8, Dateiname = `id`. Schema-Prüfung. Zusatzregeln:
+   - `prompt_agent`: `target` ist eine bekannte Agent-ID, nicht `leitstand/leitstand`. `text` ist eine Zeile oder mehrere Zeilen ohne Steuerzeichen außer `\n`.
+   - `run_job`: `target` ist eine Job-id aus dem geladenen Katalog.
+   - `route: cloud` mit `data_class: rot` → ablehnen (schon im Schema).
+   - Höchstens 3 offene Vorschläge; weitere werden mit `too_many` abgelehnt. Gleiche `id` zweimal → `duplicate`.
+2. Gültig → `prompt_agent`/`run_job` als Freigabe-Anfrage (approval-v1 §12), `note` nur als Ereignis und im Bericht-Sensor (kein Push mit Aktionen).
+3. Danach verschiebt die Bridge die Datei nach `outbox/.done/` bzw. `outbox/.rejected/` (mit Grund im Audit). Die Bridge führt **nie** eine Datei aus, ohne dass Tobias im Push „Einmal erlauben“ getippt hat.
+
+### 15.4 Auslöser (Bridge → Leitstand)
+
+Nur wenn `local_ai.mode = bereit` (F-10) und der Agent `leitstand/leitstand` existiert. Gesendet per `agent.prompt` an den Leitstand, nur wenn er `idle` oder `done` ist und Strata `bereit` oder `ruht` meldet. Sonst bleibt der Auslöser offen (`pending`). Gleichartige Auslöser werden zusammengefasst (je Art höchstens einer offen; Ereignisse werden zu einer Nachricht vereint).
+
+| Art | Wann | Text (feste Vorlage der Bridge) |
+|---|---|---|
+| `ereignis` | ein Agent ist > 2 min `blocked` ohne offene Freigabe-Anfrage, oder wechselt zu `done` | `[EREIGNIS] <agent-id> wartet seit <n> min` bzw. `… ist fertig` |
+| `lage` | alle 30 min, solange ≥ 1 Agent (außer dem Leitstand) `working` ist | `[LAGE]` |
+| `frage` | `herdr/cmd/leitstand_ask` | `[FRAGE <request_id>] <question>` (Frage auf eine Zeile gebracht) |
+
+An jede Nachricht hängt die Bridge den aktuellen Stand an: `Stand <ts UTC>:` und je Agent eine Zeile `<agent-id> · <status> · seit <since>`. **Dieser Stand ist maßgeblich**. Bildschirminhalte können alt sein (Befund Machbarkeitstest: der Leitstand hielt alten Pane-Text für aktuell).
+
+Ein `frage`-Auslöser wird nach 10 min ohne `answers/<request_id>.md` mit `last_answer = "Keine Antwort (Zeitlimit)"` beendet.
+
+### 15.5 Herdr-Methoden (Allowlist erweitert)
+
+`agent.prompt` zusätzlich (a) an `leitstand/leitstand`, nur mit den Vorlagen aus §15.4, und (b) an das Ziel eines freigegebenen `prompt_agent`-Vorschlags, nur mit genau dem freigegebenen `text`. Das Ziel muss beim Ausführen `idle` oder `done` sein, sonst `cmd_result` `rejected` mit `target_busy`. Ein freigegebener `run_job` läuft wie `job_run` (§14, gleiche Prüfungen). Weitere Methoden kommen nicht dazu.
+
+### 15.6 Audit
+
+Neue Ereignisse: `proposal_received`, `proposal_rejected` (mit Grund), `proposal_executed`, `trigger_sent` (Art, ohne Text), `answer_published`. Fragen und Antworten stehen **nicht** im Audit (nur `request_id` und Länge).
