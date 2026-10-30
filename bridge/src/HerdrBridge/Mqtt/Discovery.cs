@@ -199,7 +199,7 @@ public static class Discovery
         {
             w.WriteString("command_topic", Topics.UiLeitstandQuestion);
             w.WriteBoolean("retain", false);
-            w.WriteNumber("max", 500);
+            w.WriteNumber("max", 255); // HA lehnt text-Entities mit max > 255 ab (mqtt-v1 §15.8)
             w.WriteString("mode", "text");
         }, AvailabilityKind.Bridge));
 

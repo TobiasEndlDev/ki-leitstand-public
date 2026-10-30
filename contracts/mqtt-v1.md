@@ -404,7 +404,7 @@ Freigegeben am 30.10.2026 (F-9 bis F-12). Vorschläge: `contracts/leitstand-outb
 - `report_ts`, `summary`, `details_path`: neuester Bericht aus `reports/`. `summary` = Abschnitt „Kurzfassung“ (erste Absätze bis zur nächsten Überschrift), gekürzt auf 600 Zeichen, Steuerzeichen entfernt. `details_path` relativ zum Leitstand-Ordner.
 - `last_question`, `last_answer` (≤ 1000 Zeichen), `answer_ts`: letzte Frage und Antwort.
 - `pending`: Liste der offenen Auslöser-Arten (`ereignis`, `lage`, `frage`), höchstens drei Einträge.
-- Entities (Discovery): `sensor.leitstand_report` (Zustand = `report_ts` als `timestamp`, Attribute `summary`, `details_path`, `status`, `last_question`, `last_answer`, `answer_ts`; Recorder-Ausschluss), `text.leitstand_question` (nur UI, `command_topic: herdr/ui/leitstand_question`, max 500), `button.leitstand_ask` (`command_topic: herdr/cmd/leitstand_ask`, `command_template` mit Frage, `utcnow()` und ID). Nie an Assist exponieren.
+- Entities (Discovery): `sensor.leitstand_report` (Zustand = `report_ts` als `timestamp`, Attribute `summary`, `details_path`, `status`, `last_question`, `last_answer`, `answer_ts`; Recorder-Ausschluss), `text.leitstand_question` (nur UI, `command_topic: herdr/ui/leitstand_question`, max 255, siehe §15.8), `button.leitstand_ask` (`command_topic: herdr/cmd/leitstand_ask`, `command_template` mit Frage, `utcnow()` und ID). Nie an Assist exponieren.
 
 ### 15.3 Outbox (Vorschläge)
 
@@ -442,3 +442,7 @@ Neue Ereignisse: `proposal_received`, `proposal_rejected` (mit Grund), `proposal
 ### 15.7 Nachtrag v1.3.1 (Rückfrage HA-Agent E-1, 30.10.2026)
 
 Notizen (`type: note`) stehen in `herdr/state/leitstand` im Feld **`notes`**: Liste `{ts, id, text}` (Text ≤ 500, Steuerzeichen entfernt), höchstens 3, neueste zuerst. Ältere fallen heraus. Es gibt kein eigenes Ereignis-Topic (`herdr/event/proposal` aus §9 entfällt). `sensor.leitstand_report` bekommt `notes` als Attribut.
+
+### 15.8 Nachtrag v1.3.2 (Befund HA-Agent, 30.10.2026)
+
+HA erlaubt bei `text`-Entities höchstens `max: 255`. `text.leitstand_question` hat deshalb `max: 255`. Das Kommando `leitstand_ask` akzeptiert weiter bis 500 Zeichen (Schema unverändert), über das Dashboard kommen höchstens 255.
