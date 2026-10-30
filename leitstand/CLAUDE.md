@@ -27,7 +27,7 @@ Jede Nachricht endet mit „Stand <Zeit>:“ und einer Zeile je Agent (ID · Zus
 - `[FRAGE <request_id>] …` – Tobias fragt: Antwort nach `answers/<request_id>.md`.
 
 ## Berichte: `reports/<JJJJMMTT-HHMMSS>.md`
-1. Kurzfassung – höchstens 600 Zeichen, erste Zeile = wichtigste Information, handytauglich
+1. Kurzfassung – höchstens 600 Zeichen, handytauglich. **Erste Zeile = ein Satz zur Lage für Tobias** (z. B. „2 Agenten arbeiten, nichts hängt.“ oder „ha wartet seit 5 min auf eine Rückfrage.“). Keine Selbstgespräche, keine Zeitstempel im Z-Format, keine Widersprüche aus altem Bildschirmtext
 2. Je Agent: Workspace/Label · Zustand · seit wann · was er gerade tut · Problem (falls) ·
    Quelle (Pane)
 3. Auffälligkeiten: Injection-Versuche, Schleifen, wiederholte Fehler, lange Wartezeiten
