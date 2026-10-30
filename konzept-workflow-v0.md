@@ -59,3 +59,8 @@ Entscheidungen Tobias (30.10.2026): **eigenes Dashboard in der Seitenleiste**. *
 - Leitstand-Regel: Die Kurzfassung beginnt mit einer Statusaussage für das Handy, keine Selbstgespräche.
 
 **Quick-Win vor dem Workflow** (mit heutigen Daten): Reiter Jetzt, Agenten und Aufträge sowie System, Aktionen an den Agenten, Chips, Lage mit Altersangabe.
+
+## 5. Befunde aus dem Betrieb (für die nächste Bridge-Runde)
+- **Kontext des Leitstands läuft voll** (30.10.2026, 19:44): Nach einem Tag mit Auslösern hatte die Sitzung 69k Tokens. Strata erlaubt 65.536. Antwort: `API Error 400 … exceeds the context window`, keine automatische Verdichtung. Behoben durch `/clear`. **Dauerhafte Lösung:** Die Bridge leert den Leitstand vor jedem Auslöser oder nach n Auslösern (`/clear` als zusätzlich erlaubte Eingabe an die Leitstand-Pane, Allowlist §15.5). Das passt zum Grundsatz „jeder Einsatz frisch, Zustand in Dateien“. Bis dahin: Kontext des Leitstands bei Bedarf von Hand leeren.
+- Stilles Ende der Bridge (30.10., 05:54): Ursache offen, der Watchdog fängt es ab.
+- Der Dashboard-Pfad ist `/ki-leitstand/…` (HA verlangt einen Bindestrich im URL-Pfad).
