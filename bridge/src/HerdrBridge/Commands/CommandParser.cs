@@ -182,6 +182,12 @@ public static partial class CommandParser
                     return Fail(CmdReasons.Schema, "question fehlt oder zu lang");
                 }
 
+                // Leeres Frage-Feld in HA: states() liefert dann "unknown"/"unavailable" (Abnahme Phase 5, Test A).
+                if (question.Trim() is "" or "unknown" or "unavailable")
+                {
+                    return Fail(CmdReasons.Schema, "question leer (Frage-Feld in HA nicht übernommen)");
+                }
+
                 return Ok(new Command(action, requestId, ts, Question: question));
             }
 
