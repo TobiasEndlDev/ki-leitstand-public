@@ -99,7 +99,9 @@ public static partial class JobCatalog
             if (j.Start is not (JobDefinition.NewAgent or JobDefinition.ExistingAgent)) problems.Add("start");
             if (j.AgentName is null || !AgentNamePattern().IsMatch(j.AgentName)) problems.Add("agent_name");
             if (j.Risk is not ("low" or "none")) problems.Add("risk");
-            if (string.IsNullOrWhiteSpace(j.Route) || string.IsNullOrWhiteSpace(j.DataClass)) problems.Add("route/data_class");
+            // AI-ROUTING.md: Rot nie in die Cloud (Phase 6, Auftrag Nr. 5).
+            if (j.Route is not ("local" or "cloud") || j.DataClass is not ("grün" or "gelb" or "rot")) problems.Add("route/data_class");
+            else if (j.Route == "cloud" && j.DataClass == "rot") problems.Add("route cloud mit data_class rot");
             if (string.IsNullOrWhiteSpace(j.Prompt)) problems.Add("prompt");
             if (j.Requires is { } r && (string.IsNullOrEmpty(r.File) || string.IsNullOrEmpty(r.Marker) || !IsSafeRelative(r.File)))
             {

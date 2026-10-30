@@ -18,11 +18,14 @@
   <ItemGroup>
     <ProjectReference Include="..\..\..\bridge\src\HerdrBridge\HerdrBridge.csproj" />
     <ProjectReference Include="..\..\..\bridge\src\HerdrApprove\HerdrApprove.csproj" />
+    <ProjectReference Include="..\..\..\bridge\src\HerdrSecretGuard\HerdrSecretGuard.csproj" />
+    <ProjectReference Include="..\..\..\bridge\src\HerdrMask\HerdrMask.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <None Include="..\fixtures\**\*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\bridge\bridge.example.yaml" Link="bridge.example.yaml" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\..\bridge\secret-patterns.example.txt" Link="secret-patterns.example.txt" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

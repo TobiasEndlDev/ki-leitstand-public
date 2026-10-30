@@ -49,6 +49,8 @@ $HookDir = Join-Path $env:LOCALAPPDATA 'herdr-ha-bridge\hook'
 $RepoBridge = Split-Path -Parent $PSScriptRoot           # ...\bridge
 $Project = Join-Path $RepoBridge 'src\HerdrBridge\HerdrBridge.csproj'
 $HookProject = Join-Path $RepoBridge 'src\HerdrApprove\HerdrApprove.csproj'
+# Phase 6 (contracts/secret-guard.md): herdr-secret-guard und herdr-mask ebenfalls nach $HookDir, NICHT registriert
+$GuardProjects = @((Join-Path $RepoBridge 'src\HerdrSecretGuard\HerdrSecretGuard.csproj'), (Join-Path $RepoBridge 'src\HerdrMask\HerdrMask.csproj'))
 $Example = Join-Path $RepoBridge 'bridge.example.yaml'
 
 # Update: stoppen → veröffentlichen → starten, Konfiguration und Aufgabe unverändert
@@ -64,6 +66,10 @@ if ($Update) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish (Bridge) fehlgeschlagen (Exit $LASTEXITCODE) - Aufgabe ist gestoppt, alte Version mit Start-ScheduledTask wieder starten." }
     & dotnet publish $HookProject -c Release -o $HookDir --nologo
     if ($LASTEXITCODE -ne 0) { Write-Warning "Hook nicht veröffentlicht (Exit $LASTEXITCODE) - evtl. wartet gerade ein Hook (Datei gesperrt). Später mit -Update wiederholen." }
+    foreach ($p in $GuardProjects) {
+        & dotnet publish $p -c Release -o $HookDir --nologo
+        if ($LASTEXITCODE -ne 0) { Write-Warning "$p nicht veröffentlicht (Exit $LASTEXITCODE) - evtl. Datei gesperrt. Später mit -Update wiederholen." }
+    }
     # mqtt-v1 §14.7.2: Katalog nur aus %APPDATA%\herdr-ha-bridge\jobs.yaml (vom Koordinator nach Durchsicht kopiert)
     $JobsFile = Join-Path $ConfigDir 'jobs.yaml'
     if (-not (Test-Path $JobsFile)) {
@@ -90,6 +96,10 @@ if (-not $SkipPublish) {
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish fehlgeschlagen (Exit $LASTEXITCODE)" }
     & dotnet publish $HookProject -c Release -o $HookDir --nologo
     if ($LASTEXITCODE -ne 0) { throw "dotnet publish (Hook) fehlgeschlagen (Exit $LASTEXITCODE)" }
+    foreach ($p in $GuardProjects) {
+        & dotnet publish $p -c Release -o $HookDir --nologo
+        if ($LASTEXITCODE -ne 0) { throw "dotnet publish ($p) fehlgeschlagen (Exit $LASTEXITCODE)" }
+    }
 }
 if (-not (Test-Path $Exe)) { throw "Programm nicht gefunden: $Exe" }
 

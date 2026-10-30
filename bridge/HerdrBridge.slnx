@@ -3,6 +3,8 @@
     <Project Path="src/HerdrBridge/HerdrBridge.csproj" />
     <Project Path="src/HerdrBridge.Approval/HerdrBridge.Approval.csproj" />
     <Project Path="src/HerdrApprove/HerdrApprove.csproj" />
+    <Project Path="src/HerdrSecretGuard/HerdrSecretGuard.csproj" />
+    <Project Path="src/HerdrMask/HerdrMask.csproj" />
   </Folder>
   <Project Path="../tests/bridge/HerdrBridge.Tests/HerdrBridge.Tests.csproj" />
 </Solution>
