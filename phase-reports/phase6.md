@@ -61,3 +61,15 @@ Die Fake-Secrets in den Tests werden zur Laufzeit zusammengesetzt. `.gitleaks.to
 
 ## 6. Git
 `main` enthält `AI-ROUTING.md`, den Vertrag, die Testfälle, Bridge-Merge `82028d5` und diesen Bericht. Gepusht wird erst nach „Phase 6 freigegeben. Push.“
+
+## 7. Nachtrag: Freigaben umgesetzt (30.10.2026, 17:00)
+
+Tobias: „OK Sperre, Verweis: alle, OK Watchdog, Phase 6 freigegeben. Push.“
+
+1. **Secret-Sperre global registriert** (`register-secret-guard.ps1`, Sicherung `settings.json.bak-20261030-170143`). Live-Test mit frischem `claude -p` und Fake-Token: blockiert, `num_turns 0`, Kosten 0.
+2. **Verweise auf AI-ROUTING:**
+   - Haushaltsbuch: Abschnitt „Datenschutz“ in `CLAUDE.md`, Commit `cede5f7` auf `core/phase-1`, nicht gepusht. Die Worktrees `feat/app` und `review/phase1` übernehmen ihn per Merge.
+   - `ha-voice/CLAUDE.md` neu angelegt, der Ordner ist kein Git-Repo.
+   - `ki-leitstand/CLAUDE.md` neu angelegt.
+3. **Watchdog** `bridge/scripts/install-watchdog.ps1`: Die Aufgabe `\ki-leitstand\herdr-ha-bridge-watchdog` prüft alle 5 min und startet eine nicht laufende Bridge neu (`watchdog.log`). Getestet: Bridge gestoppt, Watchdog gestartet, Bridge lief wieder. Anlass war das stille Ende der Bridge am 30.10. um 05:54. Die Ursache ist unbekannt (kein Fehler im Log, kein Absturzereignis) und bleibt offen. Der Watchdog begrenzt den Ausfall auf höchstens 5 min.
+4. Den Bridge-Agenten (Pane `bridge`) hat der Koordinator geschlossen. Es läuft kein Cloud-Agent mehr außer dem Koordinator.
