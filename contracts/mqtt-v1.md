@@ -446,3 +446,11 @@ Notizen (`type: note`) stehen in `herdr/state/leitstand` im Feld **`notes`**: Li
 ### 15.8 Nachtrag v1.3.2 (Befund HA-Agent, 30.10.2026)
 
 HA erlaubt bei `text`-Entities höchstens `max: 255`. `text.leitstand_question` hat deshalb `max: 255`. Das Kommando `leitstand_ask` akzeptiert weiter bis 500 Zeichen (Schema unverändert), über das Dashboard kommen höchstens 255.
+
+### 15.9 Nachtrag v1.3.3 (Review Phase 5, `review/phase5.md`, 30.10.2026)
+
+1. **M-1:** `prompt_agent`-`text` höchstens **200 Zeichen** (Schema v1.1 und Bridge-Prüfung). Tobias sieht im Push damit den ganzen freigegebenen Text.
+2. **N-1:** Die Bridge speichert beim Anlegen eines Vorschlags die Herdr-`pane_id` des Ziels. Weicht sie beim Ausführen ab (Agent geschlossen, neue Pane mit gleichem Label), lehnt sie mit `target_not_running` ab.
+3. **N-2:** Outbox-Einträge, die ein Reparse-Point (Link) sind, werden mit `schema` abgelehnt. Gelesen werden höchstens 4 KB + 1 Byte.
+4. **N-3:** Die Bridge verschiebt eine gültige Datei **zuerst** nach `.done/` und legt erst danach die Freigabe an. Scheitert das Verschieben, entsteht keine Freigabe.
+5. **N-4:** Der Leitstand startet mit `--setting-sources project`. Benutzer- und lokale Einstellungen gelten dort also nicht. `outbox/.done/` und `outbox/.rejected/` sind für ihn gesperrt.

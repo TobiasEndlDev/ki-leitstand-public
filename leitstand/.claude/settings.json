@@ -18,6 +18,8 @@
       "Edit(./answers/**)"
     ],
     "deny": [
+      "Edit(./outbox/.done/**)",
+      "Edit(./outbox/.rejected/**)",
       "WebFetch",
       "WebSearch",
       "Bash(herdr agent prompt *)",

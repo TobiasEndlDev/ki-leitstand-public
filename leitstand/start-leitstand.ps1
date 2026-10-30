@@ -18,4 +18,4 @@ Remove-Variable key
 
 Set-Location $PSScriptRoot
 # dontAsk: nur Erlaubtes läuft, alles andere wird abgelehnt. Keine MCP-Server (kein ha-mcp).
-claude --permission-mode dontAsk --strict-mcp-config
+claude --permission-mode dontAsk --strict-mcp-config --setting-sources project

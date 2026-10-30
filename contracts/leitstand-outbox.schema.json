@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ki-leitstand.invalid/contracts/leitstand-outbox.schema.json",
   "title": "Leitstand-Vorschlag (leitstand/outbox/<id>.json), Vertrag v1",
-  "description": "v1.0 (Phase 5, 30.10.2026, F-9 bis F-12). Eine Datei = ein Vorschlag = eine Handlung. Die Bridge prüft jede Datei gegen dieses Schema und die Zusatzregeln in mqtt-v1 §15.3. Gültige Vorschläge vom Typ prompt_agent und run_job werden zu Freigabe-Anfragen (approval-v1, Kanal aus Phase 4); note wird nur angezeigt. Ungültige Dateien werden abgelehnt und ins Audit geschrieben. Dateiname ohne .json muss gleich id sein.",
+  "description": "v1.1 (Review Phase 5 M-1: prompt_agent-Text höchstens 200 Zeichen, so viel zeigt der Push). v1.0 (Phase 5, 30.10.2026, F-9 bis F-12). Eine Datei = ein Vorschlag = eine Handlung. Die Bridge prüft jede Datei gegen dieses Schema und die Zusatzregeln in mqtt-v1 §15.3. Gültige Vorschläge vom Typ prompt_agent und run_job werden zu Freigabe-Anfragen (approval-v1, Kanal aus Phase 4); note wird nur angezeigt. Ungültige Dateien werden abgelehnt und ins Audit geschrieben. Dateiname ohne .json muss gleich id sein.",
   "type": "object",
   "additionalProperties": false,
   "required": ["id", "type", "target", "text", "route", "data_class", "reason", "risk"],
@@ -30,6 +30,10 @@
     {
       "if": { "properties": { "type": { "const": "note" } } },
       "then": { "properties": { "target": { "const": "tobias" } } }
+    },
+    {
+      "if": { "properties": { "type": { "const": "prompt_agent" } } },
+      "then": { "properties": { "text": { "maxLength": 200 } } }
     },
     {
       "if": { "properties": { "route": { "const": "cloud" } } },

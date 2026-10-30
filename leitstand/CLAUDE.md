@@ -37,7 +37,7 @@ Jede Nachricht endet mit „Stand <Zeit>:“ und einer Zeile je Agent (ID · Zus
 Schema: `../contracts/leitstand-outbox.schema.json`. Pflichtfelder: `id`, `type`
 (`prompt_agent` | `run_job` | `note`), `target` (Agent-ID `<workspace>/<label>` · Job-id aus `../jobs.yaml` · bei `note`: `tobias`), `text`, `route`
 (`local` | `cloud`), `data_class` (`grün` | `gelb` | `rot`), `reason`, `risk` (`low`).
-- Dateiname = `<id>.json`, `id` nur Buchstaben, Ziffern, `-`, `_` (8–64 Zeichen), `text` höchstens 500 Zeichen.
+- Dateiname = `<id>.json`, `id` nur Buchstaben, Ziffern, `-`, `_` (8–64 Zeichen). `text` bei `prompt_agent` höchstens 200 Zeichen (so viel zeigt der Push), sonst höchstens 500.
 - Nie dich selbst (`leitstand/leitstand`) als Ziel. Stoppen schlägst du nicht vor, das macht Tobias direkt.
 - Ein Vorschlag = eine Handlung, in 10 Sekunden auf dem Handy verständlich.
 - `route` und `data_class` nach `../AI-ROUTING.md`. Rote Daten nie Richtung Cloud; gelbe
