@@ -5,8 +5,8 @@ using System.Text.Json.Nodes;
 namespace HerdrApprove;
 
 /// <summary>Weitere PermissionRequest-Hooks vorhanden – Registrierung abgebrochen (approval-v1 §11.3).</summary>
-public sealed class ForeignHookException(IReadOnlyList<string> commands)
-    : Exception("Weitere PermissionRequest-Hooks vorhanden: " + string.Join(" | ", commands))
+public sealed class ForeignHookException(IReadOnlyList<string> commands, string hookEvent = "PermissionRequest")
+    : Exception("Weitere " + hookEvent + "-Hooks vorhanden: " + string.Join(" | ", commands))
 {
     public IReadOnlyList<string> Commands { get; } = commands;
 }
@@ -31,13 +31,15 @@ public static class SettingsEditor
     /// <summary>Befehlszeile für den Hook: Pfad mit Schrägstrichen in Anführungszeichen (Bash und cmd verstehen das).</summary>
     public static string HookCommand(string exePath) => "\"" + exePath.Replace('\\', '/') + "\"";
 
-    public static string Add(string json, string exePath)
+    /// <param name="hookEvent">Phase 6: auch <c>UserPromptSubmit</c> (secret-guard v1 §1, ohne matcher).</param>
+    public static string Add(string json, string exePath, string hookEvent = "PermissionRequest", int timeoutSeconds = TimeoutSeconds,
+        string? matcher = "*")
     {
         var own = HookCommand(exePath);
-        var foreign = ForeignPermissionHooks(json, exePath);
+        var foreign = ForeignPermissionHooks(json, exePath, hookEvent);
         if (foreign.Count > 0)
         {
-            throw new ForeignHookException(foreign);
+            throw new ForeignHookException(foreign, hookEvent);
         }
 
         var root = Parse(json);
@@ -53,42 +55,45 @@ public static class SettingsEditor
             root["hooks"] = hooks;
         }
 
-        var list = hooks["PermissionRequest"] as JsonArray;
+        var list = hooks[hookEvent] as JsonArray;
         if (list is null)
         {
-            if (hooks["PermissionRequest"] is not null)
+            if (hooks[hookEvent] is not null)
             {
-                throw new InvalidDataException("'hooks.PermissionRequest' ist keine Liste");
+                throw new InvalidDataException("'hooks." + hookEvent + "' ist keine Liste");
             }
 
             list = new JsonArray();
-            hooks["PermissionRequest"] = list;
+            hooks[hookEvent] = list;
         }
 
         RemoveOwn(list, own);
-        list.Add(new JsonObject
+        var entry = new JsonObject();
+        if (matcher is not null)
         {
-            ["matcher"] = "*",
-            ["hooks"] = new JsonArray(new JsonObject
-            {
-                ["type"] = "command",
-                ["command"] = own,
-                ["timeout"] = TimeoutSeconds,
-            }),
+            entry["matcher"] = matcher;
+        }
+
+        entry["hooks"] = new JsonArray(new JsonObject
+        {
+            ["type"] = "command",
+            ["command"] = own,
+            ["timeout"] = timeoutSeconds,
         });
+        list.Add(entry);
         return root.ToJsonString(WriteOptions) + Environment.NewLine;
     }
 
     /// <summary>Entfernt nur Einträge mit genau dem eigenen Befehl; fremde Hooks bleiben unberührt.</summary>
-    public static string Remove(string json, string exePath)
+    public static string Remove(string json, string exePath, string hookEvent = "PermissionRequest")
     {
         var root = Parse(json);
-        if (root["hooks"] is JsonObject hooks && hooks["PermissionRequest"] is JsonArray list)
+        if (root["hooks"] is JsonObject hooks && hooks[hookEvent] is JsonArray list)
         {
             RemoveOwn(list, HookCommand(exePath));
             if (list.Count == 0)
             {
-                hooks.Remove("PermissionRequest");
+                hooks.Remove(hookEvent);
             }
         }
 
@@ -96,19 +101,19 @@ public static class SettingsEditor
     }
 
     /// <summary>Alle PermissionRequest-Hooks, deren Befehl nicht genau der eigene ist (auch unlesbare Einträge).</summary>
-    public static IReadOnlyList<string> ForeignPermissionHooks(string json, string exePath)
+    public static IReadOnlyList<string> ForeignPermissionHooks(string json, string exePath, string hookEvent = "PermissionRequest")
     {
         var own = HookCommand(exePath);
         var result = new List<string>();
         var root = Parse(json);
-        if (root["hooks"] is not JsonObject hooks || hooks["PermissionRequest"] is not { } node)
+        if (root["hooks"] is not JsonObject hooks || hooks[hookEvent] is not { } node)
         {
             return result;
         }
 
         if (node is not JsonArray list)
         {
-            return ["(hooks.PermissionRequest ist keine Liste)"];
+            return ["(hooks." + hookEvent + " ist keine Liste)"];
         }
 
         foreach (var entry in list)

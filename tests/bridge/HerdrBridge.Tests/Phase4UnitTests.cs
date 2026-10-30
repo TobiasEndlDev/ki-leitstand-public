@@ -122,6 +122,8 @@ public class JobCatalogTests
     [InlineData("risk: high")]
     [InlineData("start: shell")]
     [InlineData("route: ")]
+    [InlineData("route: lan")]
+    [InlineData("data_class: rot")] // cloud + rot → nicht verfügbar (Phase 6)
     public void InvalidJob_Skipped(string replacement)
     {
         var yaml = $"""
