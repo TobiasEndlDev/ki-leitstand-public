@@ -438,3 +438,7 @@ Ein `frage`-Auslöser wird nach 10 min ohne `answers/<request_id>.md` mit `last_
 ### 15.6 Audit
 
 Neue Ereignisse: `proposal_received`, `proposal_rejected` (mit Grund), `proposal_executed`, `trigger_sent` (Art, ohne Text), `answer_published`. Fragen und Antworten stehen **nicht** im Audit (nur `request_id` und Länge).
+
+### 15.7 Nachtrag v1.3.1 (Rückfrage HA-Agent E-1, 30.10.2026)
+
+Notizen (`type: note`) stehen in `herdr/state/leitstand` im Feld **`notes`**: Liste `{ts, id, text}` (Text ≤ 500, Steuerzeichen entfernt), höchstens 3, neueste zuerst. Ältere fallen heraus. Es gibt kein eigenes Ereignis-Topic (`herdr/event/proposal` aus §9 entfällt). `sensor.leitstand_report` bekommt `notes` als Attribut.
