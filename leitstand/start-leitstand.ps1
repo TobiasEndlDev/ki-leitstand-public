@@ -18,4 +18,5 @@ Remove-Variable key
 
 Set-Location $PSScriptRoot
 # dontAsk: nur Erlaubtes läuft, alles andere wird abgelehnt. Keine MCP-Server (kein ha-mcp).
-claude --permission-mode dontAsk --strict-mcp-config --setting-sources project
+# Nur die nötigen Werkzeuge: spart ~25k Tokens Kontext (Strata-Fenster 64K, Claude Code verdichtet hier nicht von selbst).
+claude --permission-mode dontAsk --strict-mcp-config --setting-sources project --tools "Bash,Read,Write,Edit,Glob,Grep"
