@@ -1,0 +1,18 @@
+{#- sensor.pc_power_policy (power-v1 v1.1 §3.1) · UI-Vorlagen-Helfer, dieser Text ist der Zustand-Quelltext.
+    Zustand = Regel als kompaktes JSON. Einzige Stelle mit Regel-Logik. Eingaben oben, Logik im Makro (testbar). -#}
+{%- set kI = states('input_select.local_ai_readiness') -%}
+{%- set kZ = states('schedule.local_ai_hours') -%}
+{%- set pM = states('input_select.pc_power_mode') -%}
+{%- set pI = states('input_number.pc_idle_minutes') -%}
+{%- set pZ = states('schedule.pc_active_hours') -%}
+{%- macro regel(ki, kz, pm, pi, pz) -%}
+{%- set idle = [[(pi | int(30)), 10] | max, 240] | min -%}
+{%- set ok = ki in ['Aus', 'Wenn PC an', 'Nach Zeitplan', 'Immer bereit'] and pm in ['Immer an', 'Schlafen nach Leerlauf', 'Nach Zeitplan'] and kz in ['on', 'off'] and pz in ['on', 'off'] and pi | float(none) is not none -%}
+{%- if not ok -%}
+{{- {'policy': 'wach_halten', 'idle_min': idle, 'gruende': ['unlesbar'], 'ki_braucht_pc': false} | to_json -}}
+{%- else -%}
+{%- set g = (['ki_immer'] if ki == 'Immer bereit' else []) + (['ki_zeitplan'] if ki == 'Nach Zeitplan' and kz == 'on' else []) + (['pc_immer'] if pm == 'Immer an' else []) + (['pc_zeitplan'] if pm == 'Nach Zeitplan' and pz == 'on' else []) -%}
+{{- {'policy': 'wach_halten' if g else 'schlafen_erlaubt', 'idle_min': idle, 'gruende': g if g else ['leerlauf'], 'ki_braucht_pc': 'ki_immer' in g or 'ki_zeitplan' in g} | to_json -}}
+{%- endif -%}
+{%- endmacro -%}
+{{- regel(kI, kZ, pM, pI, pZ) -}}
