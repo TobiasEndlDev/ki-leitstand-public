@@ -98,6 +98,6 @@ public sealed partial record AusnahmenSet(bool Valid, IReadOnlyList<DatenAusnahm
     [GeneratedRegex(@"^A-[0-9]{1,3}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ProjektPattern();
 }

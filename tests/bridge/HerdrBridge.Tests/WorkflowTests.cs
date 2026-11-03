@@ -37,12 +37,12 @@ public sealed class WorkflowIntakeTests
     {
         await using var h = new WorkflowHarness();
         await h.InitAsync();
-        foreach (var name in new[] { "notizen.md", "briefing-demo (1).md", "briefing-.md", "briefing-demo.txt", "x-briefing-demo.md" })
+        foreach (var name in new[] { "notizen.md", "briefing-demo (1).md", "briefing-.md", "briefing-demo.txt", "x-briefing-demo.md", "briefing-1demo.md", "briefing-" + new string('a', 27) + ".md" })
         {
             await h.DropAsync(name, WorkflowHarness.Briefing("demo"));
         }
 
-        Assert.Equal(5, Directory.GetFiles(h.Downloads).Length);
+        Assert.Equal(7, Directory.GetFiles(h.Downloads).Length);
         Assert.Empty(h.Service.Snapshot());
         Assert.Empty(h.Audit.Entries);
     }

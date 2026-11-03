@@ -153,6 +153,18 @@ public sealed class PreCheckTests
     }
 
     [Fact]
+    public void A_id_Agentenname_NurFuerId()
+    {
+        // 1.2: id nach ^[a-z][a-z0-9-]{0,25}$ (herdr-Agentenname <id>-koord ≤ 32 Zeichen, Buchstabe am Anfang)
+        Assert.DoesNotContain(Run(Valid(t => Replace(t, "id: demo", "id: " + new string('a', 26)))).Punkte, p => p.Code == "A_id");
+        Expect(Run(Valid(t => Replace(t, "id: demo", "id: " + new string('a', 27)))), "A_id", "fehler");
+        Expect(Run(Valid(t => Replace(t, "id: demo", "id: 1demo"))), "A_id", "fehler");
+        // repo und workspace behalten das alte Muster (Ziffer am Anfang, bis 40 Zeichen)
+        Assert.DoesNotContain(Run(Valid(t => Replace(Replace(t, "repo: demo-repo", "repo: 1" + new string('r', 39)), "workspace: demo-bau", "workspace: 9" + new string('w', 39)))).Punkte,
+            p => p.Code == "A_id");
+    }
+
+    [Fact]
     public void A_id()
     {
         Expect(Run(Valid(t => Replace(t, "repo: demo-repo", "repo: Demo_Repo"))), "A_id", "fehler");

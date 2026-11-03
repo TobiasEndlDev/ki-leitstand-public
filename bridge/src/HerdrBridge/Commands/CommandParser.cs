@@ -276,7 +276,7 @@ public static partial class CommandParser
     [GeneratedRegex(@"^[a-z0-9-]{1,32}/[a-z0-9-]{1,32}(~[0-9]{1,3})?\z", RegexOptions.CultureInvariant)]
     private static partial Regex TargetPattern();
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
     private static partial Regex ProjectIdPattern();
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.CultureInvariant)]

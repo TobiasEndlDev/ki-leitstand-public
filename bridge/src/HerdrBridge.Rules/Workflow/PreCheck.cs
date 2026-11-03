@@ -483,7 +483,8 @@ public static partial class PreCheck
         var idErrors = new List<string>();
         foreach (var key in new[] { "id", "repo", "workspace" })
         {
-            if (YamlValue.TryGet(head, key, out var v) && v is not null && !(v is string s && Ids().IsMatch(s)))
+            var pattern = key == "id" ? ProjectIds() : Ids(); // id: herdr-Agentenname <id>-koord (1.2)
+            if (YamlValue.TryGet(head, key, out var v) && v is not null && !(v is string s && pattern.IsMatch(s)))
             {
                 idErrors.Add(key);
             }
@@ -491,11 +492,11 @@ public static partial class PreCheck
 
         if (idErrors.Count > 0)
         {
-            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9][a-z0-9-]{0,39}$ ungültig: " + string.Join(", ", idErrors));
+            c.Add("A_id", Stufe.Fehler, "Wert ungültig (id nach ^[a-z][a-z0-9-]{0,25}$, repo/workspace nach ^[a-z0-9][a-z0-9-]{0,39}$): " + string.Join(", ", idErrors));
         }
 
         var rawId = YamlValue.Str(head, "id");
-        c.Id = rawId is not null && Ids().IsMatch(rawId) ? rawId : null;
+        c.Id = rawId is not null && ProjectIds().IsMatch(rawId) ? rawId : null;
         c.Title = Sanitize(YamlValue.Str(head, "title") ?? "", 60);
 
         // D_modell
@@ -1174,6 +1175,9 @@ public static partial class PreCheck
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Ids();
+
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ProjectIds();
 
     [GeneratedRegex(@"^## ([0-9]+)\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionHeading();

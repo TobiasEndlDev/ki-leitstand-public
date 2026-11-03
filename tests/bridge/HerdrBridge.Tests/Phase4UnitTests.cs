@@ -366,6 +366,19 @@ public class CommandParserTests
     private static ParseResult P(string json) => CommandParser.Parse(Encoding.UTF8.GetBytes(json));
 
     [Theory]
+    [InlineData("abcdefghijklmnopqrstuvwxyz", true)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz0", false)]
+    [InlineData("1demo", false)]
+    public void ProjektId_Agentenname(string id, bool ok)
+    {
+        var nonce = new string('n', 22);
+        var json = "{\"v\":1,\"action\":\"briefing_decision\",\"request_id\":\"req-12345678\",\"ts\":\"2026-11-04T10:00:00Z\",\"id\":\"" + id
+            + "\",\"nonce\":\"" + nonce + "\",\"decision\":\"annehmen\"}";
+        var r = P(json);
+        Assert.Equal(ok, r.Detail != "id fehlt oder ungültig");
+    }
+
+    [Theory]
     [InlineData("2026-10-28T17:16:20.089541+00:00")]
     [InlineData("2026-10-28T17:16:20Z")]
     [InlineData("2026-10-28T18:16:20+01:00")]

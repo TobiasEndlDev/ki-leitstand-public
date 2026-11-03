@@ -40,7 +40,7 @@ public sealed partial class WorkflowPolicy
 
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
     public string ProjectDir(string id) => Root + Sep + "projects" + Sep + id;

@@ -164,4 +164,12 @@ public sealed class WorkflowPolicyTests
         Prepared();
         No("pane.split", plain);
     }
+
+    [Theory]
+    [InlineData("demo", true)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz", true)]
+    [InlineData("abcdefghijklmnopqrstuvwxyz0", false)]
+    [InlineData("1demo", false)]
+    [InlineData("-demo", false)]
+    public void IsValidId_Agentenname(string id, bool ok) => Assert.Equal(ok, WorkflowPolicy.IsValidId(id));
 }

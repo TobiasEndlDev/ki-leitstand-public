@@ -217,10 +217,10 @@ public sealed partial class WorkflowService
 
     // ------------------------------------------------------------------ Eingang (§3)
 
-    [GeneratedRegex(@"^briefing-[a-z0-9][a-z0-9-]{0,39}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^briefing-[a-z][a-z0-9-]{0,25}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex NamePattern();
 
-    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
     /// <summary>Ein Abgleich des Download-Ordners (nur oberste Ebene). Der Beobachter ruft ihn bei Ereignissen und alle 30 s auf.</summary>
