@@ -124,7 +124,7 @@ public static partial class PreCheck
         ["briefing", "id", "title", "created", "repo", "workspace", "data", "budget", "capabilities", "tobias_tasks", "approvals", "abort_if"];
 
     private static readonly string[] CapabilityLists = ["ports", "secrets", "admin_steps", "hardware", "external_services"];
-    private static readonly string[] DataClasses = ["gruen", "gelb", "rot"];
+    private static readonly string[] DataClasses = ["gruen", "grün", "gelb", "rot"]; // Vorlage schreibt „grün“, Ampel „gruen“: beides gilt
     private static readonly string[] Routes = ["cloud", "local", "gemischt"];
     private static readonly string[] HaValues = ["none", "read", "write"];
     private static readonly string[] InternetValues = ["none", "research", "runtime"];
@@ -366,7 +366,7 @@ public static partial class PreCheck
 
         if (data is not null || !missing.Contains("data"))
         {
-            Enum(data, "class", DataClasses, "data.class", s => c.DataClass = s);
+            Enum(data, "class", DataClasses, "data.class", s => c.DataClass = s == "grün" ? "gruen" : s);
             Enum(data, "route", Routes, "data.route", s => c.Route = s);
         }
 
@@ -577,7 +577,7 @@ public static partial class PreCheck
                     }
                 }
 
-                var block = string.Join('\n', c.Lines.Skip(i + 1).Take(stop - i - 1));
+                var block = string.Join('\n', c.Lines.Skip(i).Take(stop - i));
                 c.Phases.Add(new PhaseInfo(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), i, block));
             }
         }
@@ -693,7 +693,7 @@ public static partial class PreCheck
                 used.UnionWith(p.Ports);
             }
 
-            var clash = plist.OfType<string>().Select(s => int.TryParse(s, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1)
+            var clash = plist.Select(PortOf)
                 .Where(used.Contains).Distinct().OrderBy(n => n).ToList();
             if (clash.Count > 0)
             {
@@ -707,6 +707,13 @@ public static partial class PreCheck
         }
 
         CheckAgentTable(c);
+    }
+
+    /// <summary>Ports stehen als Zahl oder als Objekt <c>{port: 8080, …}</c> (Vorlage).</summary>
+    private static int PortOf(object item)
+    {
+        var text = item as string ?? (item is IDictionary<object, object> m && YamlValue.Str(m, "port") is { } v ? v : null);
+        return text is not null && int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var n) ? n : -1;
     }
 
     private static void CheckAgentTable(Context c)

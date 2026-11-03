@@ -169,7 +169,7 @@ internal sealed class WorkflowHarness : IAsyncDisposable
     public static string Briefing(string id, Func<string, string>? edit = null)
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workflow", "briefing-workflow.md"))
-            .Replace("id: briefing-workflow", "id: " + id, StringComparison.Ordinal);
+            .Replace("\r\n", "\n", StringComparison.Ordinal).Replace("id: briefing-workflow", "id: " + id, StringComparison.Ordinal);
         return edit is null ? text : edit(text);
     }
 

@@ -628,8 +628,12 @@ public sealed class WorkflowPreCheckDataTests
         return null;
     }
 
+    /// <summary>Das Register der Vorlage <c>workflow/templates/projects.v0.yaml</c> (Ports, HA-Sperre) – wie in der Produktion.</summary>
+    private static ProjectRegister Register() =>
+        ProjectRegister.Parse(File.ReadAllText(Path.Combine(FindRepoRoot()!, "workflow", "templates", "projects.v0.yaml")))!;
+
     private static PreCheckResult Run(string text) => PreCheck.Run(new PreCheckInput(text,
-        new ProjectRegister(null, [], [], [new RegisterProject("briefing-workflow", "ki-leitstand", "ki-leitstand-bau", [])]), [],
+        Register(), [],
         t => SecretPatterns.Scan(t, SecretPatterns.Defaults).Count > 0, DateTimeOffset.UnixEpoch, "x"));
 
     [Fact]

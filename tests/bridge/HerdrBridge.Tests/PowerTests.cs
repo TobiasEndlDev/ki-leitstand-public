@@ -694,7 +694,7 @@ public class PowerTests
     [Fact]
     public void Config_ExampleSection_IsDisabled_AndParses()
     {
-        var yaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bridge.example.yaml"))
+        var yaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bridge.example.yaml")).Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace("<STRATA_PORT>", "8080").Replace("<HA_TS_IP>", "broker.test.invalid");
         var c = BridgeConfig.Parse(yaml);
         Assert.NotNull(c.Power);
