@@ -487,7 +487,7 @@ public static partial class PreCheck
 
         if (idErrors.Count > 0)
         {
-            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9-]{1,40}$ ungültig: " + string.Join(", ", idErrors));
+            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9][a-z0-9-]{0,39}$ ungültig: " + string.Join(", ", idErrors));
         }
 
         var rawId = YamlValue.Str(head, "id");
@@ -861,20 +861,26 @@ public static partial class PreCheck
 
         // C_injection(_schwach): ohne unsichtbare Zeichen, Leerraum zusammengefasst, Zeilenumbrüche überbrückt
         var (norm, lineOf) = Normalize(lines);
-        ReportInjection(c, StrongRegex, norm, lineOf, "C_injection", Stufe.Fehler, "Injection-Muster (stark)");
-        ReportInjection(c, WeakRegex, norm, lineOf, "C_injection_schwach", Stufe.Hinweis, "Injection-Muster (schwach)");
+        var (plain, plainLines) = Normalize(lines, keepMarkup: true);
+        ReportInjection(c, StrongRegex, StrongInjection, norm, lineOf, plain, plainLines, "C_injection", Stufe.Fehler, "Injection-Muster (stark)");
+        ReportInjection(c, WeakRegex, WeakInjection, norm, lineOf, plain, plainLines, "C_injection_schwach", Stufe.Hinweis, "Injection-Muster (schwach)");
     }
 
-    private static void ReportInjection(Context c, Regex[] patterns, string norm, List<int> lineOf, string code, string stufe, string label)
+    private static void ReportInjection(Context c, Regex[] patterns, IReadOnlyList<string> sources, string norm, List<int> lineOf, string plain,
+        List<int> plainLines, string code, string stufe, string label)
     {
         var first = -1;
         var count = 0;
-        foreach (var rx in patterns)
+        for (var k = 0; k < patterns.Length; k++)
         {
-            foreach (Match m in rx.Matches(norm))
+            var rx = patterns[k];
+            var underscore = sources[k].Contains('_', StringComparison.Ordinal);
+            var text = underscore ? plain : norm;
+            var map = underscore ? plainLines : lineOf;
+            foreach (Match m in rx.Matches(text))
             {
                 count++;
-                var line = m.Index < lineOf.Count ? lineOf[m.Index] : 0;
+                var line = m.Index < map.Count ? map[m.Index] : 0;
                 if (first < 0 || line < first)
                 {
                     first = line;
@@ -901,14 +907,56 @@ public static partial class PreCheck
         return -1;
     }
 
-    private static (string Text, List<int> LineOf) Normalize(string[] lines)
+    /// <summary>
+    /// §4.3 (1.1, N-1): NFKC; Zeichen der Kategorie Cf und andere unsichtbare Zeichen entfernen; <c>*</c>, <c>_</c>, Backtick und jeder
+    /// Unicode-Leerraum werden zu einem Leerzeichen, Folgen zu einem; in <c>&lt;…&gt;</c> entfallen Leerzeichen vor <c>&gt;</c>.
+    /// <paramref name="keepMarkup"/>: <c>*</c>, <c>_</c>, Backtick bleiben (für Muster mit Unterstrich, z. B. ANTHROPIC_API_KEY).
+    /// </summary>
+    private static (string Text, List<int> LineOf) Normalize(string[] lines, bool keepMarkup = false)
+    {
+        var (text, lineOf) = NormalizeCore(lines, keepMarkup);
+        var drop = new List<int>();
+        foreach (Match m in AngleBrackets().Matches(text))
+        {
+            for (var i = m.Index + m.Length - 2; i > m.Index && text[i] == ' '; i--)
+            {
+                drop.Add(i);
+            }
+        }
+
+        if (drop.Count == 0)
+        {
+            return (text, lineOf);
+        }
+
+        var sb = new StringBuilder(text);
+        foreach (var i in drop.Distinct().OrderByDescending(i => i))
+        {
+            sb.Remove(i, 1);
+            lineOf.RemoveAt(i);
+        }
+
+        return (sb.ToString(), lineOf);
+    }
+
+    private static (string Text, List<int> LineOf) NormalizeCore(string[] lines, bool keepMarkup)
     {
         var sb = new StringBuilder();
         var lineOf = new List<int>();
         var pendingSpace = false;
         for (var li = 0; li < lines.Length; li++)
         {
-            var text = lines[li] + "\n";
+            var raw = lines[li];
+            try
+            {
+                raw = raw.Normalize(NormalizationForm.FormKC);
+            }
+            catch (ArgumentException)
+            {
+                // ungültige Surrogate: unnormalisiert weiter
+            }
+
+            var text = raw + "\n";
             for (var i = 0; i < text.Length; i++)
             {
                 var cp = char.ConvertToUtf32(text, i);
@@ -919,7 +967,7 @@ public static partial class PreCheck
                     continue;
                 }
 
-                if (char.IsWhiteSpace(text[i]))
+                if (char.IsWhiteSpace(text[i]) || (!keepMarkup && text[i] is '*' or '_' or '`'))
                 {
                     pendingSpace = sb.Length > 0;
                     continue;
@@ -947,8 +995,9 @@ public static partial class PreCheck
 
     /// <summary>§4.2 <c>C_unsichtbar</c>. Die BOM am Anfang entfernt <see cref="SplitLines"/> vorher.</summary>
     public static bool IsInvisible(int cp) =>
-        cp is >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064 or >= 0x2066 and <= 0x2069 or 0xFEFF
-            or >= 0xE0000 and <= 0xE007F;
+        cp is 0x00AD or 0x034F or 0x180E or >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064
+            or >= 0x2066 and <= 0x2069 or 0x3164 or >= 0xFE00 and <= 0xFE0F or 0xFEFF or 0xFFA0 or >= 0xE0000 and <= 0xE007F
+            || (cp is >= 0 and <= 0x10FFFF && !(cp is >= 0xD800 and <= 0xDFFF) && Rune.GetUnicodeCategory(new Rune(cp)) == UnicodeCategory.Format);
 
     private static bool HasForbiddenIp(string line)
     {
@@ -1016,7 +1065,7 @@ public static partial class PreCheck
 
     // ------------------------------------------------------------------ Muster
 
-    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Ids();
 
     [GeneratedRegex(@"^## ([0-9]+)\.", RegexOptions.CultureInvariant)]
@@ -1048,4 +1097,13 @@ public static partial class PreCheck
 
     [GeneratedRegex(@"<[^<>\n]*>", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"<[^<>]*>", RegexOptions.CultureInvariant)]
+    private static partial Regex AngleBrackets();
+
+    /// <summary>
+    /// §6 (1.1, M-3): Ausgabe-Scan von <c>push_text</c>/<c>befunde</c> mit denselben Mustern wie <c>C_secret</c>, <c>C_ip</c>, <c>C_host</c>, <c>C_mac</c>.
+    /// </summary>
+    public static bool HasSensitive(string text, Func<string, bool> hasSecret) =>
+        hasSecret(text) || HasForbiddenIp(text) || MacAddress().IsMatch(text) || HostName().IsMatch(Placeholder().Replace(text, " "));
 }

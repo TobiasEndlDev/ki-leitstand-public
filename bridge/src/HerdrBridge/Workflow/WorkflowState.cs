@@ -58,6 +58,9 @@ public sealed class WorkflowStateFile
 {
     public int V { get; set; } = 1;
     public List<BriefingEntry> Briefings { get; set; } = [];
+
+    /// <summary>Zeitpunkte der Übernahmen (workflow-v1 §3 Punkt 1a: 5/h rollend, 20/Tag UTC).</summary>
+    public List<DateTimeOffset> Intakes { get; set; } = [];
 }
 
 /// <summary><c>%APPDATA%\herdr-ha-bridge\workflow\state.json</c>: atomar geschrieben, bei Fehler leerer Zustand.</summary>

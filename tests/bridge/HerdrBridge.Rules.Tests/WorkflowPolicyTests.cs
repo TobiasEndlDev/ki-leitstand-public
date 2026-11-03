@@ -127,6 +127,16 @@ public sealed class WorkflowPolicyTests
     }
 
     [Fact]
+    public void N3_Id_mit_Bindestrich_am_Anfang_ist_nie_erlaubt()
+    {
+        _validDirs.Add(@"C:\wf\projects\-x");
+        Prepared();
+        No("pane.split", Split(cwd: @"C:\wf\projects\-x"));
+        _wf.AddPane("w9:p2", "-x");
+        No("agent.start", Start(name: "-x-koord", pane: "w9:p2", args: ["--model", "opus", "--remote-control", "-x-koord", "--settings", @"C:\wf\config\annahme-settings.json", "--strict-mcp-config", "--tools", "Read,Write,Edit,Glob,Grep"]));
+    }
+
+    [Fact]
     public void PaneClose_NurEigenePanes()
     {
         Prepared();

@@ -27,6 +27,9 @@ namespace HerdrBridge.Workflow;
 public sealed partial class WorkflowService
 {
     public const string Fixed = "briefing_neu.md";
+    public const int MaxPerHour = 5;
+    public const int MaxPerDay = 20;
+    public const int MaxWaiting = 3;
     public const long MaxBriefingBytes = 200 * 1024;
     public const int MaxHeadBytes = 8 * 1024;
     public const string WorkspaceLabel = WorkflowPolicy.WorkspaceLabel;
@@ -213,10 +216,10 @@ public sealed partial class WorkflowService
 
     // ------------------------------------------------------------------ Eingang (§3)
 
-    [GeneratedRegex(@"^briefing-[a-z0-9-]{1,40}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^briefing-[a-z0-9][a-z0-9-]{0,39}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex NamePattern();
 
-    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
     /// <summary>Ein Abgleich des Download-Ordners (nur oberste Ebene). Der Beobachter ruft ihn bei Ereignissen und alle 30 s auf.</summary>
@@ -488,6 +491,16 @@ public sealed partial class WorkflowService
             return;
         }
 
+        // §3 Punkt 1a (M-2): Grenzen; abgelehnte Dateien zählen nicht
+        _state.Intakes.RemoveAll(t => now - t > TimeSpan.FromDays(2));
+        if (_state.Intakes.Count(t => now - t < TimeSpan.FromHours(1)) >= MaxPerHour
+            || _state.Intakes.Count(t => t.UtcDateTime.Date == now.UtcDateTime.Date) >= MaxPerDay
+            || _state.Briefings.Count(b => b.Status == BriefingStatus.Warteschlange && b.Id != id) >= MaxWaiting)
+        {
+            await RejectAsync(path, name, "limit", ct).ConfigureAwait(false);
+            return;
+        }
+
         // H-1: zuerst prüfen (fail-closed), erst danach verwerfen, verschieben, kopieren – nie ein halber Zustand.
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
         // Vorprüfung (§4): Register und Workspace-Labels bei jeder Prüfung frisch
@@ -529,8 +542,9 @@ public sealed partial class WorkflowService
         File.WriteAllText(Path.Combine(dir, "vorpruefung.json"), result.ToJson(), new UTF8Encoding(false));
         _audit.Write(new AuditEntry(AuditEvents.VorpruefungDone, Summary: $"id={id} ampel={result.Ampel} fehler={result.Count(Stufe.Fehler)} hinweis={result.Count(Stufe.Hinweis)} nicht_geprueft={result.Count(Stufe.NichtGeprueft)}"));
 
+        _state.Intakes.Add(now);
         _state.Briefings.RemoveAll(b => b.Id == id);
-        _state.Briefings.Add(new BriefingEntry
+        var entry = new BriefingEntry
         {
             Id = id,
             Title = result.Title,
@@ -543,8 +557,22 @@ public sealed partial class WorkflowService
             AmpelWirksam = result.Ampel,
             Vorpruefung = [.. result.Punkte],
             PushText = (result.Title.Length > 0 ? result.Title : id) + " · Prüfung wartet",
-        });
+        };
+        _state.Briefings.Add(entry);
         _dirty = true;
+
+        // §5.1 (1.1, M-3): Secret/interne Adresse im Briefing → keine Cloud-Sitzung, sofort zur Entscheidung (gesperrt)
+        var blocking = result.Punkte.Where(p => p.Stufe == Stufe.Fehler && p.Code is "C_secret" or "C_ip" or "C_host" or "C_mac").ToList();
+        if (blocking.Count > 0)
+        {
+            entry.Ergebnis = SessionDone.Gesperrt;
+            entry.AmpelWirksam = Ampel.Rot;
+            entry.AnnehmenErlaubt = false;
+            entry.PushText = $"{(entry.Title.Length > 0 ? entry.Title : id)} · enthält Secret/interne Adresse – bitte maskieren und neu senden";
+            entry.Befunde = [.. blocking.Select(p => p.Text.Length > 120 ? p.Text[..120] : p.Text)];
+            _audit.Write(new AuditEntry(AuditEvents.SessionSkipped, Summary: $"id={id} codes={string.Join(',', blocking.Select(p => p.Code).Distinct())}"));
+            await ToDecisionAsync(entry, ct).ConfigureAwait(false);
+        }
     }
 
     private ProjectRegister? ReadRegister()
@@ -899,6 +927,12 @@ public sealed partial class WorkflowService
         }
     }
 
+    private bool SecretScan(string text)
+    {
+        var patterns = _patterns ?? HerdrBridge.SecretGuard.SecretPatterns.Load(null, m => _logger.LogWarning("Muster: {Message}", m));
+        return HerdrBridge.SecretGuard.SecretPatterns.Scan(text, patterns).Count > 0;
+    }
+
     private async Task FinishWithFileAsync(BriefingEntry e, SessionDoneResult done, CancellationToken ct)
     {
         await ClosePaneAsync(e, ct).ConfigureAwait(false);
@@ -915,6 +949,14 @@ public sealed partial class WorkflowService
             e.AnnehmenErlaubt = SessionDone.AnnehmenErlaubt(e.AmpelWirksam, d.Ergebnis, fileValid: true);
             e.PushText = d.PushText;
             e.Befunde = [.. d.Befunde];
+            if (d.Befunde.Prepend(d.PushText).Any(t => PreCheck.HasSensitive(t, SecretScan)))
+            {
+                // §6 (1.1, M-3): Ausgabe-Scan – fester Text, befunde leer, mindestens gelb
+                e.PushText = title + " · Prüfbericht enthielt Secret/interne Adresse – entfernt";
+                e.Befunde = [];
+                e.AmpelWirksam = Ampel.Worse(e.AmpelWirksam, Ampel.Gelb);
+                e.AnnehmenErlaubt = SessionDone.AnnehmenErlaubt(e.AmpelWirksam, d.Ergebnis, fileValid: true);
+            }
         }
         else
         {

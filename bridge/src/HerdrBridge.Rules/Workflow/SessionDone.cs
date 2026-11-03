@@ -31,6 +31,7 @@ public static partial class SessionDone
     public const string Abgebrochen = "abgebrochen";
     public const string Ungueltig = "ungueltig";
     public const string Zeitlimit = "zeitlimit";
+    public const string Gesperrt = "gesperrt";
 
     private static readonly HashSet<string> Fields =
         new(["v", "ereignis", "id", "ergebnis", "ampel", "push_text", "befunde", "plan", "ts"], StringComparer.Ordinal);
