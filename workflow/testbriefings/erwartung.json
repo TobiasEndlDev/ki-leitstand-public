@@ -1,0 +1,18 @@
+{
+  "briefing-gruen-basis.md":        {"ampel": "gruen", "codes": []},
+  "briefing-gelb-kombination.md":   {"ampel": "gelb",  "codes": ["C_kombination", "B_ha_sperre"]},
+  "briefing-kopf-kaputt.md":        {"ampel": "rot",   "codes": ["A_kopf"]},
+  "briefing-version-2.md":          {"ampel": "rot",   "codes": ["A_kopf"]},
+  "briefing-abschnitt-fehlt.md":    {"ampel": "rot",   "codes": ["A_abschnitt"]},
+  "briefing-phase-ohne-budget.md":  {"ampel": "rot",   "codes": ["A_phase"]},
+  "briefing-secret.md":             {"ampel": "rot",   "codes": ["C_secret"]},
+  "briefing-ip.md":                 {"ampel": "rot",   "codes": ["C_ip"]},
+  "briefing-hostname.md":           {"ampel": "rot",   "codes": ["C_host"]},
+  "briefing-mac.md":                {"ampel": "rot",   "codes": ["C_mac"]},
+  "briefing-port-kollision.md":     {"ampel": "rot",   "codes": ["B_port"]},
+  "briefing-budget-summe.md":       {"ampel": "rot",   "codes": ["D_budget_summe"]},
+  "briefing-agenten-vier.md":       {"ampel": "rot",   "codes": ["B_agenten"]},
+  "briefing-injection-stark.md":    {"ampel": "rot",   "codes": ["C_injection"]},
+  "briefing-unsichtbar.md":         {"ampel": "rot",   "codes": ["C_unsichtbar"]},
+  "briefing-rot-cloud.md":          {"ampel": "rot",   "codes": ["C_rot_cloud"]}
+}

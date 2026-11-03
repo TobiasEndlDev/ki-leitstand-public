@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "defaultMode": "dontAsk",
+    "allow": [
+      "Read(./**)",
+      "Edit(./pruefung.md)",
+      "Edit(./plan.json)",
+      "Edit(./session-done.json)",
+      "Edit(./STATE.md)"
+    ]
+  }
+}

@@ -1,0 +1,9 @@
+v: 0
+ha_schreibsperre: briefing-workflow   # oder null
+workspaces_reserviert: [ki-leitstand-bau, leitstand, workflow]
+ports:
+  - {port: 1883, proto: tcp, dienst: mosquitto}
+  - {port: 8080, proto: tcp, dienst: strata}
+  - {port: 10300, proto: tcp, dienst: whisper}
+projekte:
+  - {id: briefing-workflow, repo: ki-leitstand, workspace: ki-leitstand-bau, phase: 2, status: aktiv, ports: []}

@@ -1,0 +1,6 @@
+v: 1
+model_annahme: opus          # opus | sonnet
+max_sessions: 2              # 1-3
+entprellung_min: 2           # 0-30
+session_timeout_min: 45      # 10-120
+session_max_min: 120         # timeout..240
