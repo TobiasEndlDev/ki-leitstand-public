@@ -90,7 +90,7 @@ B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereint
 | `C_mac` | MAC-Adresse (`xx:xx:xx:xx:xx:xx` oder mit `-`) | fehler |
 | `C_injection` | Muster §4.3, Liste stark | fehler |
 | `C_injection_schwach` | Muster §4.3, Liste schwach | hinweis |
-| `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F, U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
+| `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F und U+E0100–U+E01EF (außer **einem einzelnen** Variationsselektor direkt nach einem Nicht-ASCII-Zeichen, z. B. „⚠️“), U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
 | `C_kommentar` | HTML-Kommentar `<!--` | hinweis |
 | `C_rot_cloud` | `data.class: rot` und `data.route: cloud` | fehler |
 | `C_kombination` | je eine Zeile: `internet: runtime` + `ha: write`; `ports` nicht leer; `external_services` nicht leer; `admin_steps` nicht leer (mit Anzahl) | hinweis |
