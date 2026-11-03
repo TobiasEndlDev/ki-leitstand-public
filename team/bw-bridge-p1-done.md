@@ -37,3 +37,8 @@ Stand: 03.11.2026 · Branch `bridge-dev` (nicht gepusht, nicht nach main) · Gru
 ## Antwort Admin-Frage Schicht 1
 
 Voraussichtlich **kein Admin nötig**: gleiche Form wie `install-autostart.ps1` (eigener Benutzer, Trigger „bei Anmeldung“ mit `-User`, `RunLevel Limited`); das Skript liest nur `AutoAdminLogon`, nie das Kennwort. Nicht ausprobiert, nur über `-WhatIf` geprüft. Meldet Windows „Zugriff verweigert“, gibt das Skript einen ADMIN-SCHRITT-Hinweis aus.
+
+## Nachtrag Durchsicht (Korrekturen)
+
+1. `register-autologon-lock.ps1`: Systemlaufzeit jetzt aus `Win32_OperatingSystem.LastBootUpTime` (< 5 min) statt `[Environment]::TickCount64` (in Windows PowerShell 5.1 nicht vorhanden). Nicht lesbar → sperren (fail-safe, im Kommentar genannt); `AutoAdminLogon` nicht lesbar oder ≠ 1 → nicht sperren. Neuer Schalter `-Check` wertet nur den Bedingungsausdruck in `powershell.exe` aus (ohne Sperrzeile). Geprüft hier: Bedingung `False` (Laufzeit 63 min), Laufzeit-Ausdruck `< 5 min` = `False`, bei Lesefehler fällt er auf `True` (sperren).
+2. `JobCatalogTests.RepoCatalog_ParsesThreeVoiceJobs` liest den alten Drei-Jobs-Katalog aus `tests/bridge/fixtures/jobs-three-voice.yaml` (Stand `2bd4e14^`); Erwartung unverändert.
