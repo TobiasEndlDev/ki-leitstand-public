@@ -55,7 +55,7 @@ Bei Fehlschlag: stoppen und fragen.
 | Rolle | Modell | Grenzen |
 |---|---|---|
 | Koordinator | opus | plant |
-| Umsetzer | sonnet | src/ |
+| Umsetzer | opus | src/ |
 | Reviewer | opus | nur lesen |
 
 ## 8. Risiken und offene Fragen
