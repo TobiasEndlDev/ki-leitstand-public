@@ -54,3 +54,11 @@ Voraussichtlich **kein Admin nötig**: gleiche Form wie `install-autostart.ps1` 
 - **N-6:** `PowerHold.Validate` samt Ergebnis-Typ entfernt; nur `TryReadMinutes` bleibt (Tests umgestellt).
 - **N-7:** Rules-Negativtests für jedes fehlende Pflichtfeld, `gruende` als Nicht-Array und Nicht-String-Einträge; `power_hold`-Tests für Replay (`duplicate_request`), `stale_ts`, `future_ts`, retained, `topic_mismatch`; zusätzlicher Test, der das echte Repo-`jobs.yaml` lädt (aktuell leer, ohne Fehler). Der Fixture-Test bleibt.
 - Tests: Rules 42/42, Bridge 857/857 (zweimal gelaufen).
+
+## Nachtrag Herdr-Autostart
+
+- Neu: `bridge/scripts/register-herdr-autostart.ps1` (`-Register`, `-WhatIf`, `-Unregister`; registriert nichts von selbst). Aufgabe `\ki-leitstand\herdr-autostart`, Trigger bei Anmeldung dieses Benutzers mit 10 s Verzögerung, RunLevel Limited, Zeitlimit 1 min.
+- Aktion (fester Text, kein Netz): `herdr status server`; nur wenn nicht `status: running` gemeldet wird, startet `cmd.exe /c start "herdr" /min cmd.exe /k herdr` (minimiertes Fenster wie von Hand).
+- Geprüft: `-WhatIf` (nichts registriert) und der Bedingungsausdruck gegen die echte Ausgabe von `herdr status server` (hier läuft Herdr: kein Start; leere Ausgabe: Start). Die Startzeile selbst wurde nicht ausgeführt.
+- Annahme: Der Server meldet im Ruhezustand eine andere Zeile als `status: running` (nur die laufende Ausgabe war prüfbar). Ist `herdr` für die Aufgabe nicht im PATH, wird gestartet und das Fenster zeigt den Fehler.
+- Admin: voraussichtlich nicht nötig (wie die anderen Skripte), nicht ausprobiert.
