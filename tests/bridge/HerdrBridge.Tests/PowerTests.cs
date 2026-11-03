@@ -707,7 +707,7 @@ public class PowerTests
     [Fact]
     public void Config_Enabled_WithPlaceholderNic_IsInvalid()
     {
-        var yaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bridge.example.yaml"))
+        var yaml = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "bridge.example.yaml")).Replace("\r\n", "\n", StringComparison.Ordinal)
             .Replace("<STRATA_PORT>", "8080").Replace("<HA_TS_IP>", "broker.test.invalid").Replace("enabled: false\n  suspend", "enabled: true\n  suspend");
         Assert.Throws<InvalidDataException>(() => BridgeConfig.Parse(yaml));
     }

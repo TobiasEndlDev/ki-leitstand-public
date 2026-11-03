@@ -10,7 +10,7 @@ data:
   route: local
 budget:
   total_pct: 12
-  models: {koordinator: opus, umsetzung: sonnet, review: opus}
+  models: {koordinator: opus, umsetzung: opus, review: opus}
 capabilities:
   ha: none
   internet: none
