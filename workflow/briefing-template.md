@@ -102,5 +102,5 @@ Schreib knapp und konkret, Deutsch, keine Füllsätze. Unbekanntes als „offen�
 ---
 
 ## Hinweise für Tobias
-- Dateiname = `<id>.md`. Eingangsordner: wird mit dem Workflow eingerichtet. Bis dahin das Briefing in einer Sitzung dem Koordinator geben („Prüfe nach workflow/briefing-checkliste.md“).
+- Dateiname = `briefing-<id>.md` (id nur `a-z0-9-`, höchstens 40 Zeichen). Per Taildrop an den PC senden; die Datei landet in `Downloads`, die Bridge nimmt sie von dort. Dateinamen mit „ (1)“ (Taildrop bei Namenskonflikt) werden ignoriert: die alte Datei löschen und neu senden.
 - Das Template ist versioniert (`briefing: 1`). Ändert sich das Format, steigt die Nummer, und die Checkliste prüft sie.
