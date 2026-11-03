@@ -23,6 +23,8 @@ public static partial class CommandParser
         [CmdActions.LeitstandAsk] = ["question"],
         [CmdActions.LocalAiMode] = ["mode"],
         [CmdActions.PowerHold] = ["minutes"],
+        [CmdActions.BriefingDecision] = ["id", "nonce", "decision"],
+        [CmdActions.SessionClose] = ["id"],
     };
 
     public static ParseResult Parse(ReadOnlySpan<byte> payload)
@@ -203,6 +205,40 @@ public static partial class CommandParser
                 return Ok(new Command(action, requestId, ts, Minutes: minutes));
             }
 
+            case CmdActions.BriefingDecision:
+            {
+                var id = root.GetStringOrNull("id");
+                var nonce = root.GetStringOrNull("nonce");
+                var decision = root.GetStringOrNull("decision");
+                if (id is null || !ProjectIdPattern().IsMatch(id))
+                {
+                    return Fail(CmdReasons.Schema, "id fehlt oder ungültig");
+                }
+
+                if (nonce is null || !NoncePattern().IsMatch(nonce))
+                {
+                    return Fail(CmdReasons.Schema, "nonce fehlt oder ungültig");
+                }
+
+                if (decision is not ("annehmen" or "ablehnen"))
+                {
+                    return Fail(CmdReasons.Schema, "decision muss annehmen oder ablehnen sein");
+                }
+
+                return Ok(new Command(action, requestId, ts, Nonce: nonce, Decision: decision, Id: id));
+            }
+
+            case CmdActions.SessionClose:
+            {
+                var id = root.GetStringOrNull("id");
+                if (id is null || !ProjectIdPattern().IsMatch(id))
+                {
+                    return Fail(CmdReasons.Schema, "id fehlt oder ungültig");
+                }
+
+                return Ok(new Command(action, requestId, ts, Id: id));
+            }
+
             default: // local_ai_mode
             {
                 var mode = root.GetStringOrNull("mode");
@@ -239,6 +275,9 @@ public static partial class CommandParser
 
     [GeneratedRegex(@"^[a-z0-9-]{1,32}/[a-z0-9-]{1,32}(~[0-9]{1,3})?\z", RegexOptions.CultureInvariant)]
     private static partial Regex TargetPattern();
+
+    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ProjectIdPattern();
 
     [GeneratedRegex(@"^[a-z][a-z0-9_]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex JobIdPattern();

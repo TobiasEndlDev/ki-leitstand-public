@@ -23,6 +23,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Fixtures\**\*" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\fixtures\**\*" LinkBase="fixtures" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\bridge\bridge.example.yaml" Link="bridge.example.yaml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\..\bridge\secret-patterns.example.txt" Link="secret-patterns.example.txt" CopyToOutputDirectory="PreserveNewest" />

@@ -8,6 +8,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using YamlDotNet.Core;
+using YamlDotNet.RepresentationModel;
 using YamlDotNet.Serialization;
 
 namespace HerdrBridge.Rules;
@@ -19,12 +20,13 @@ public sealed record PreCheckPoint(string Code, string Stufe, string Text);
 public sealed record PreCheckHead(string? DataClass, string? Ha, string? Internet, double? BudgetPct, int? AdminSteps, int? Ports);
 
 /// <summary>Eingaben der Vorprüfung. Alles kommt vom Aufrufer (kein I/O, keine Uhr).</summary>
+/// <param name="WorkspaceLabels">Herdr-Labels; null = Herdr nicht erreichbar (<c>B_workspace</c> nicht geprüft).</param>
 /// <param name="Register">null = Register unlesbar bzw. <c>v</c> ≠ 0 (<c>B_register</c>).</param>
 /// <param name="HasSecret">Secret-Muster von herdr-secret-guard (gleiche Bibliothek, gleiche Musterdatei).</param>
 public sealed record PreCheckInput(
     string Text,
     ProjectRegister? Register,
-    IReadOnlyCollection<string> WorkspaceLabels,
+    IReadOnlyCollection<string>? WorkspaceLabels,
     Func<string, bool> HasSecret,
     DateTimeOffset Now,
     string Sha256);
@@ -298,6 +300,7 @@ public static partial class PreCheck
         try
         {
             var yaml = string.Join('\n', c.Lines.Skip(1).Take(c.HeadEnd - 1));
+            new YamlStream().Load(new System.IO.StringReader(yaml)); // doppelte Schlüssel o. ä. werfen
             var root = new DeserializerBuilder().Build().Deserialize<object?>(yaml);
             if (root is not IDictionary<object, object> map)
             {
@@ -663,10 +666,15 @@ public static partial class PreCheck
         var repo = head is null ? null : YamlValue.Str(head, "repo");
 
         if (workspace is not null && Ids().IsMatch(workspace) && own?.Workspace != workspace
-            && (c.Input.WorkspaceLabels.Contains(workspace) || reg.WorkspacesReserviert.Contains(workspace)
+            && (c.Input.WorkspaceLabels?.Contains(workspace) == true || reg.WorkspacesReserviert.Contains(workspace)
                 || others.Any(p => p.Workspace == workspace)))
         {
             c.Add("B_workspace", Stufe.Fehler, "workspace ist ein Herdr-Label oder im Register vergeben");
+        }
+
+        if (c.Input.WorkspaceLabels is null)
+        {
+            c.Add("B_workspace", Stufe.NichtGeprueft, "Herdr-Labels nicht lesbar");
         }
 
         if (repo is not null && Ids().IsMatch(repo) && own?.Repo != repo && others.Any(p => p.Repo == repo))
@@ -948,6 +956,11 @@ public static partial class PreCheck
             var b = ip.GetAddressBytes();
             var loopback = b.Take(15).All(x => x == 0) && b[15] == 1;
             var doc = b[0] == 0x20 && b[1] == 0x01 && b[2] == 0x0d && b[3] == 0xb8;
+            if (b.All(x => x == 0))
+            {
+                continue; // :: (nicht festgelegt) wie 0.0.0.0
+            }
+
             if (!loopback && !doc)
             {
                 return true;

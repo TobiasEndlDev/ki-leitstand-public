@@ -173,7 +173,7 @@ public static partial class SessionDone
             i += width - 1;
         }
 
-        var words = sb.ToString().Split(' ').Where(w => !w.Contains("://", StringComparison.Ordinal));
+        var words = sb.ToString().Split(' ', StringSplitOptions.RemoveEmptyEntries).Where(w => !w.Contains("://", StringComparison.Ordinal));
         return string.Join(' ', words).Trim();
     }
 

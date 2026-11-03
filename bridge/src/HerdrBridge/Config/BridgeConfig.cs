@@ -21,6 +21,9 @@ public sealed class BridgeConfig
     /// <summary>briefing-workflow P1 (power-v1 §6). Fehlt der Abschnitt: <c>status: aus</c>.</summary>
     public PowerConfig? Power { get; set; }
 
+    /// <summary>briefing-workflow P2 (workflow-v1 §10). Fehlt der Abschnitt: <c>enabled: false</c>.</summary>
+    public WorkflowConfig? Workflow { get; set; }
+
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
 
@@ -240,4 +243,36 @@ public sealed class PowerConfig
     /// <summary>Anzeigename des Netzwerkadapters für die Selbstprüfung <c>nic_wecken</c>.</summary>
     [YamlMember(Alias = "nic_name")]
     public string NicName { get; set; } = "";
+}
+
+/// <summary>Briefing-Workflow (workflow-v1 §2, §10). Standardmäßig aus.</summary>
+public sealed class WorkflowConfig
+{
+    public bool Enabled { get; set; }
+
+    /// <summary><c>&lt;WORKFLOW_ROOT&gt;</c>, Umgebungsvariablen erlaubt.</summary>
+    public string Root { get; set; } = "%USERPROFILE%" + System.IO.Path.DirectorySeparatorChar + "ki-workflow";
+
+    /// <summary>Nur die oberste Ebene wird beobachtet.</summary>
+    public string Downloads { get; set; } = "%USERPROFILE%" + System.IO.Path.DirectorySeparatorChar + "Downloads";
+
+    /// <summary>Leer → Ordner herdr-ha-bridge/workflow unter %APPDATA% (state.json, prompts/briefing_neu.md, briefing-checkliste.md).</summary>
+    [YamlMember(Alias = "data_dir")]
+    public string? DataDir { get; set; }
+
+    /// <summary>Abgleich des Download-Ordners (Ereignis plus Abgleich alle 30 s).</summary>
+    [YamlMember(Alias = "scan_s")]
+    public int ScanSeconds { get; set; } = 30;
+
+    /// <summary>Größe in zwei Abgleichen im Abstand von mindestens so vielen Sekunden gleich.</summary>
+    [YamlMember(Alias = "stable_s")]
+    public int StableSeconds { get; set; } = 5;
+
+    public string ResolvedRoot => Environment.ExpandEnvironmentVariables(Root);
+
+    public string ResolvedDownloads => Environment.ExpandEnvironmentVariables(Downloads);
+
+    public string ResolvedDataDir => string.IsNullOrWhiteSpace(DataDir)
+        ? System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "workflow")
+        : Environment.ExpandEnvironmentVariables(DataDir);
 }
