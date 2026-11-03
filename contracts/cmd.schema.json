@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ki-leitstand.invalid/contracts/cmd.schema.json",
   "title": "herdr-ha-bridge Kommandos (HA -> Bridge), Vertrag v1",
-  "description": "v1.1 (03.11.2026, briefing-workflow P1: power_hold nach contracts/power-v1.md §7; v1.0 Phase 4, 28.10.2026). Topic: herdr/cmd/<action>. Das Feld action muss zum Topic passen. Allowlist: genau die sechs Aktionen unten; alles andere lehnt die Bridge ab (unknown_action) und schreibt es ins Audit. leitstand_ask ist ab Phase 4 im Schema, wird aber bis Phase 5 mit not_enabled abgelehnt.",
+  "description": "v1.2 (03.11.2026, briefing-workflow P2: briefing_decision, session_close nach contracts/workflow-v1.md §7.4; Grund not_allowed). v1.1 (03.11.2026, briefing-workflow P1: power_hold nach contracts/power-v1.md §7; v1.0 Phase 4, 28.10.2026). Topic: herdr/cmd/<action>. Das Feld action muss zum Topic passen. Allowlist: genau die acht Aktionen unten; alles andere lehnt die Bridge ab (unknown_action) und schreibt es ins Audit. leitstand_ask ist ab Phase 4 im Schema, wird aber bis Phase 5 mit not_enabled abgelehnt.",
   "type": "object",
   "required": ["v", "action", "request_id", "ts"],
   "properties": {
     "v": { "const": 1 },
-    "action": { "enum": ["approval", "agent_stop", "job_run", "leitstand_ask", "local_ai_mode", "power_hold"] },
+    "action": { "enum": ["approval", "agent_stop", "job_run", "leitstand_ask", "local_ai_mode", "power_hold", "briefing_decision", "session_close"] },
     "request_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{8,64}$",
@@ -87,6 +87,26 @@
       "required": ["minutes"],
       "additionalProperties": false,
       "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "briefing_decision" },
+        "id": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "Projekt-id aus herdr/state/workflow" },
+        "nonce": { "type": "string", "pattern": "^[A-Za-z0-9_-]{22,64}$", "description": "nur aus herdr/event/briefing_ready" },
+        "decision": { "enum": ["annehmen", "ablehnen"] }
+      },
+      "required": ["id", "nonce", "decision"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "session_close" },
+        "id": { "type": "string", "pattern": "^[a-z0-9-]{1,40}$", "description": "Projekt-id einer laufenden Workflow-Sitzung (workflow-v1 §5.4)" }
+      },
+      "required": ["id"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
     }
   ],
   "$defs": {
@@ -105,7 +125,7 @@
             "bad_json", "schema", "topic_mismatch", "unknown_action", "stale_ts", "future_ts",
             "duplicate_request", "unknown_approval", "nonce_mismatch", "expired", "already_resolved",
             "unknown_target", "target_not_running", "unknown_job", "unknown_param", "job_precondition",
-            "rate_limited", "not_enabled", "herdr_unavailable", "strata_cli_failed", "internal"
+            "rate_limited", "not_enabled", "not_allowed", "herdr_unavailable", "strata_cli_failed", "internal"
           ]
         },
         "detail": { "type": "string", "maxLength": 200, "description": "kurzer Klartext für Logbuch/Dashboard, keine Secrets, kein Fremdtext" }
