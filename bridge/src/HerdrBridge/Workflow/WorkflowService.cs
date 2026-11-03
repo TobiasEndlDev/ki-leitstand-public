@@ -441,6 +441,7 @@ public sealed partial class WorkflowService
         try
         {
             var yaml = string.Join('\n', lines.Skip(1).Take(end - 1));
+            HerdrBridge.Rules.YamlGuard.EnsureShallow(yaml);
             new YamlDotNet.RepresentationModel.YamlStream().Load(new StringReader(yaml)); // doppelte Schlüssel werfen
             map = new DeserializerBuilder().Build().Deserialize<object?>(yaml) as IDictionary<object, object>;
         }

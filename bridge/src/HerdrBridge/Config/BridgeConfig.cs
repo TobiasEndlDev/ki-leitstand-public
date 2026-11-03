@@ -35,6 +35,7 @@ public sealed class BridgeConfig
 
     public static BridgeConfig Parse(string yaml)
     {
+        HerdrBridge.Rules.YamlGuard.EnsureShallow(yaml);
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(UnderscoredNamingConvention.Instance)
             .Build();

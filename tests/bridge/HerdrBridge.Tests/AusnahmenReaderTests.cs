@@ -3,6 +3,36 @@ using HerdrBridge.Workflow;
 
 namespace HerdrBridge.Tests;
 
+/// <summary>Fact, der als übersprungen gemeldet wird (nicht still bestanden), wenn hier kein Symlink anlegbar ist (Windows ohne Entwicklermodus/Rechte).</summary>
+public sealed class SymlinkFactAttribute : FactAttribute
+{
+    public SymlinkFactAttribute()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), "symprobe-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(dir);
+            var target = Path.Combine(dir, "t");
+            File.WriteAllText(target, "x");
+            File.CreateSymbolicLink(Path.Combine(dir, "l"), target);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or PlatformNotSupportedException)
+        {
+            Skip = "Symlink hier nicht anlegbar (fehlende Rechte)";
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(dir, true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+}
+
 public sealed class AusnahmenReaderTests : IDisposable
 {
     private const string Yaml = "v: 1\nausnahmen:\n  - {ausnahme: A-1, projekt: demo, klasse: rot, route: cloud, bis: 2027-03-31}\n";
@@ -71,24 +101,26 @@ public sealed class AusnahmenReaderTests : IDisposable
         Assert.False(Read(p).Valid);
     }
 
-    [Fact]
+    [SymlinkFact]
     public void ReparsePoint_Ungueltig()
     {
         var target = Path.Combine(_dir, "ziel.yaml");
         File.WriteAllText(target, Yaml);
         var link = Path.Combine(_dir, "link.yaml");
-        try
-        {
-            File.CreateSymbolicLink(link, target);
-        }
-        catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
-        {
-            return; // Symlink ohne Rechte nicht anlegbar (Windows ohne Entwicklermodus)
-        }
-
+        File.CreateSymbolicLink(link, target);
         var set = Read(link);
         Assert.False(set.Valid);
         Assert.Empty(set.Eintraege);
+    }
+
+    [Theory]
+    [InlineData(4000)]
+    [InlineData(8000)]
+    public void TiefVerschachtelt_Ungueltig_OhneAbsturz(int tiefe)
+    {
+        var p = Path.Combine(_dir, "a.yaml");
+        File.WriteAllText(p, "v: 1\nausnahmen: " + new string('[', tiefe));
+        Assert.False(Read(p).Valid); // <= 8 KB, sonst greift die Größenprüfung; hier zählt die Tiefe
     }
 
     [Fact]

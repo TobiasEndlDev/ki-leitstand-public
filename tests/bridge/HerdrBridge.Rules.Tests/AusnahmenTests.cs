@@ -136,6 +136,31 @@ public sealed class AusnahmenTests
         Assert.True(AusnahmenSet.Parse("v: 1\nausnahmen:\n" + string.Concat(Enumerable.Range(1, 20).Select(zeile))).Valid);
     }
 
+    [Theory]
+    [InlineData(4000)]
+    [InlineData(8000)]
+    public void TiefVerschachteltesYaml_IstUngueltigOhneAbsturz(int tiefe)
+    {
+        Assert.False(AusnahmenSet.Parse("v: 1\nausnahmen: " + new string('[', tiefe)).Valid);
+        Assert.False(AusnahmenSet.Parse("v: 1\nausnahmen: " + new string('{', tiefe)).Valid);
+        Assert.False(AusnahmenSet.Parse("v: 1\nausnahmen:\n" + string.Concat(Enumerable.Repeat("- ", tiefe / 2))).Valid);
+        Assert.Null(ProjectRegister.Parse("v: 0\nprojekte: " + new string('[', tiefe)));
+        Assert.False(WorkflowSettings.Parse("v: 1\nmodel_annahme: " + new string('[', tiefe), out var valid).ModelAnnahme is null && valid);
+        Assert.False(valid);
+        var r = PreCheck.Run(new PreCheckInput("---\nbriefing: 1\nid: demo\nx: " + new string('[', tiefe) + "\n---\n", ProjectRegister.Empty, [], _ => false, Now, "x"));
+        Assert.Contains(r.Punkte, p => p.Code == "A_kopf" && p.Stufe == "fehler");
+    }
+
+    [Fact]
+    public void FlachesYamlBleibtErlaubt()
+    {
+        Assert.False(YamlGuard.IsTooDeep(Yaml));
+        Assert.False(YamlGuard.IsTooDeep("a: [[[[1, 2], [3]], {b: [c]}]]\nlist:\n  - - - x\n"));
+        Assert.False(YamlGuard.IsTooDeep(new string('[', 64) + new string(']', 64)));
+        Assert.True(YamlGuard.IsTooDeep(new string('[', 65)));
+        Assert.False(YamlGuard.IsTooDeep("]]]]]\n[a]")); // negative Tiefe zählt nicht ins Minus
+    }
+
     [Fact]
     public void DoppelteId_Ungueltig() =>
         Assert.False(AusnahmenSet.Parse(Yaml + "  - {ausnahme: A-1, projekt: x, klasse: rot, route: cloud, bis: 2027-03-31}\n").Valid);
