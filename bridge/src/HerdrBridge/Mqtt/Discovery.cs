@@ -31,7 +31,7 @@ public static class Discovery
     public sealed record JobOption(string Id, string Title);
 
     /// <summary>Dynamische Optionen (Agent-IDs, Jobs); Änderungen → Discovery neu (§14.3).</summary>
-    public sealed record Options(IReadOnlyList<string> AgentIds, IReadOnlyList<JobOption> Jobs)
+    public sealed record Options(IReadOnlyList<string> AgentIds, IReadOnlyList<JobOption> Jobs, bool Power = false)
     {
         public static readonly Options Empty = new([], []);
     }
@@ -80,6 +80,7 @@ public static class Discovery
 
         .. Phase4(bridgeVersion, options),
         .. Phase5(bridgeVersion),
+        .. PowerEntities(bridgeVersion, options.Power),
     ];
 
     // request_id aus Zeitstempel in Mikrosekunden (Schema: ^[A-Za-z0-9_-]{8,64}$), ts mit Zeitzone (utcnow().isoformat()).
@@ -208,6 +209,33 @@ public static class Discovery
             w.WriteString("command_topic", Topics.CommandPrefix + "leitstand_ask");
             w.WriteString("command_template", LeitstandAskTemplate);
             w.WriteBoolean("retain", false);
+        }, AvailabilityKind.Bridge));
+    }
+
+    private const string PowerStatusTemplate =
+        "{{ value_json.status if value_json.v == 1 and value_json.status is defined else None }}";
+
+    /// <summary>power-v1 §4: <c>sensor.pc_standby_status</c>. Nur wenn der Hub es verlangt (Power-Dienst läuft).</summary>
+    private static IEnumerable<Entity> PowerEntities(string version, bool include)
+    {
+        if (!include)
+        {
+            yield break;
+        }
+
+        yield return new("sensor", "pc_standby_status", Build(version, "sensor", "pc_standby_status", "PC – Standby-Status", w =>
+        {
+            w.WriteString("state_topic", Topics.StatePower);
+            w.WriteString("value_template", PowerStatusTemplate);
+            w.WriteString("device_class", "enum");
+            w.WriteStartArray("options");
+            foreach (var option in Power.PowerStatus.All)
+            {
+                w.WriteStringValue(option);
+            }
+
+            w.WriteEndArray();
+            w.WriteString("json_attributes_topic", Topics.StatePower);
         }, AvailabilityKind.Bridge));
     }
 

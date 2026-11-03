@@ -84,16 +84,8 @@ public class MutationAllowlistTests
 
 public class JobCatalogTests
 {
-    private static string RepoJobsYaml()
-    {
-        var dir = new DirectoryInfo(AppContext.BaseDirectory);
-        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "jobs.yaml")))
-        {
-            dir = dir.Parent;
-        }
-
-        return Path.Combine(dir!.FullName, "jobs.yaml");
-    }
+    // Der Repo-Katalog (jobs.yaml) ist seit 2bd4e14 leer; der frühere Drei-Jobs-Katalog liegt als Fixture vor.
+    private static string RepoJobsYaml() => Path.Combine(AppContext.BaseDirectory, "fixtures", "jobs-three-voice.yaml");
 
     [Fact]
     public void RepoCatalog_ParsesThreeVoiceJobs()

@@ -75,3 +75,14 @@ leitstand:
   lage_interval_s: 1800         # Auslöser „lage“, solange ein Agent arbeitet
   question_timeout_s: 600       # danach „Keine Antwort (Zeitlimit)“
   proposal_ttl_s: 1800          # Vorschläge als Freigabe (approval-v1 §12)
+
+# briefing-workflow P1 (contracts/power-v1.md §6): Bereitschaft von PC und lokaler KI, Standby.
+# Abschnitt weglassen oder enabled: false = Funktion aus (herdr/state/power status: aus, keine Sperre nach Autologon).
+# Reihenfolge der Inbetriebnahme: enabled true + suspend false (simuliert nur, Audit power_suspend_simulated),
+# erst nach Beobachtung suspend true.
+power:
+  enabled: false
+  suspend: false                # false: alles läuft, nur der Standby selbst wird durch das Audit ersetzt
+  whisper_port: 10300           # lokaler Port des Whisper-Dienstes (Blocker ki_anfrage: bestehende Verbindung)
+  ki_nachlauf_min: 5            # Nachlauf nach Strata "beschäftigt" bzw. Whisper-Verbindung
+  nic_name: "<NIC_NAME>"        # Anzeigename des Netzwerkadapters (Selbstprüfung nic_wecken)

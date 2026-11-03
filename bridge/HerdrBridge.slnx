@@ -2,9 +2,11 @@
   <Folder Name="/src/">
     <Project Path="src/HerdrBridge/HerdrBridge.csproj" />
     <Project Path="src/HerdrBridge.Approval/HerdrBridge.Approval.csproj" />
+    <Project Path="src/HerdrBridge.Rules/HerdrBridge.Rules.csproj" />
     <Project Path="src/HerdrApprove/HerdrApprove.csproj" />
     <Project Path="src/HerdrSecretGuard/HerdrSecretGuard.csproj" />
     <Project Path="src/HerdrMask/HerdrMask.csproj" />
   </Folder>
   <Project Path="../tests/bridge/HerdrBridge.Tests/HerdrBridge.Tests.csproj" />
+  <Project Path="../tests/bridge/HerdrBridge.Rules.Tests/HerdrBridge.Rules.Tests.csproj" />
 </Solution>

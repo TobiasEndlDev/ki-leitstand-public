@@ -1,0 +1,85 @@
+# Job-Katalog (Briefing D11, Anhang C) · v1 (Phase 4, freigegeben 28.10.2026, F-5/F-6) · Aufträge von Tobias (T8, 28.10.2026)
+#
+# Betrieb: Die Bridge liest eine geprüfte Kopie unter %APPDATA%\herdr-ha-bridge\jobs.yaml (mqtt-v1 §14.7), nicht diese Datei.
+# Regeln (prüft die Bridge deterministisch, siehe contracts/cmd.schema.json, Aktion job_run):
+# - Nur diese Jobs sind startbar. Der Prompt wird unverändert gesendet; Parameter gibt es in v1 nicht.
+# - target = Herdr-Workspace-Label. Der Workspace muss existieren (die Bridge legt keine Workspaces an).
+# - start: new_agent  = neue Pane im Workspace teilen, darin Claude Code starten (Agentenname = agent_name),
+#          existing_agent = Prompt an den genannten, laufenden Agenten (muss idle/done sein, sonst abgelehnt).
+# - requires: Datei (relativ zu workdir) muss existieren UND eine Zeile enthalten, die mit marker beginnt.
+#             Sonst Ablehnung mit job_precondition. So kann Schritt 2 nicht vor der Abstimmung von Schritt 1 starten.
+# - risk: low = Bestätigungsdialog im Dashboard; none = ohne Dialog. Höheres Risiko ist kein Job.
+# - route/data_class: Pflicht (Phase 6, AI-ROUTING.md). Keine Secrets in Prompts.
+version: 1
+
+defaults:
+  kind: claude
+  permission_mode: auto        # Bau-Agenten laufen im Auto-Modus (Guardrail 15)
+
+jobs:
+  - id: voice_research
+    title: "Voice: Recherche"
+    target: ha-voice
+    workdir: '%USERPROFILE%\Projekte\ha-voice'
+    start: new_agent
+    agent_name: voice-research
+    route: cloud
+    data_class: gelb
+    risk: low
+    prompt: |
+      Auftrag (Job voice_research): Recherchiere, wie Sprachsteuerung (Sprache zu Text und Text zu Sprache)
+      in Tobias' Home-Assistant-Setup integriert werden kann. Lies zuerst README.md in diesem Ordner.
+      - Bestand nur lesend über den MCP-Server HA erfassen: Assist-Pipelines (Standard „Zuhause“ mit
+        lokalem LLM über Strata), vorhandene STT/TTS (derzeit Google Translate TTS in der Cloud),
+        Wyoming-/Voice-Integrationen, Satelliten-Hardware. Ändere nichts in HA.
+      - Optionen vergleichen: lokal (z. B. Whisper/Speech-to-Phrase, Piper über Wyoming) vs. Cloud,
+        Hardware (z. B. Voice-Satelliten, Handy/Companion-App), Ressourcen (Mini-PC mit 8 GB RAM, PC nur
+        bei Bedarf an), Datenschutz (Sprache aus der Wohnung = Datenklasse Rot, Briefing ki-leitstand §7),
+        Aufwand, Wartbarkeit, keine unnötigen HACS-Abhängigkeiten.
+      - Ergebnis: recherche-voice.md mit Empfehlung, Alternativen, offenen Fragen an Tobias, Quellen.
+      - Danach mit Tobias abstimmen. Erst wenn Tobias ausdrücklich zustimmt, fügst du am Ende die Zeile
+        „Freigabe: OK von Tobias am <Datum>“ ein. Keine Umsetzung, kein Plan in diesem Auftrag.
+
+  - id: voice_plan
+    title: "Voice: Umsetzungsplan"
+    target: ha-voice
+    workdir: '%USERPROFILE%\Projekte\ha-voice'
+    start: new_agent
+    agent_name: voice-plan
+    requires:
+      file: recherche-voice.md
+      marker: "Freigabe: OK von Tobias"
+    route: cloud
+    data_class: gelb
+    risk: low
+    prompt: |
+      Auftrag (Job voice_plan): Erstelle aus der freigegebenen Recherche recherche-voice.md einen
+      Umsetzungsplan plan-voice.md. Ändere nichts in HA.
+      - Nummerierte Schritte; je Schritt: was, wo (HA/PC/Hardware), wer (Agent oder Tobias), Risiko,
+        Rückweg, Prüfung. HA-Änderungen als Änderungsliste (was, wo, warum).
+      - Schritte, die Tobias selbst tun muss (Admin, Kauf, YAML einfügen), klar markieren.
+      - Aufteilung für die Umsetzung vorschlagen: Welche Teile kann ein zweiter Agent parallel machen?
+        Regel: Nur ein Agent schreibt in HA.
+      - Mit Tobias abstimmen. Erst wenn er ausdrücklich zustimmt, die Zeile
+        „Freigabe: OK von Tobias am <Datum>“ am Ende einfügen.
+
+  - id: voice_implement
+    title: "Voice: Umsetzung"
+    target: ha-voice
+    workdir: '%USERPROFILE%\Projekte\ha-voice'
+    start: new_agent
+    agent_name: voice-impl
+    requires:
+      file: plan-voice.md
+      marker: "Freigabe: OK von Tobias"
+    route: cloud
+    data_class: gelb
+    risk: low
+    prompt: |
+      Auftrag (Job voice_implement): Setze den freigegebenen Plan plan-voice.md um, Schritt für Schritt.
+      - Nur Schritte aus dem Plan. Abweichungen erst mit Tobias klären.
+      - Vor der ersten HA-Änderung: HA-Backup über MCP, dann die Änderungsliste zeigen und auf Tobias'
+        „OK“ warten. Du bist der einzige Agent, der in HA schreibt.
+      - Sieht der Plan parallele Teile ohne HA-Schreibzugriff vor, darfst du dafür einen weiteren Agenten
+        vorschlagen. Starten nur nach Tobias' OK.
+      - Fortschritt in umsetzung-voice.md (Schritt, Ergebnis, Prüfung). Keine Secrets in Dateien.

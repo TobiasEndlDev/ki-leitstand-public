@@ -19,7 +19,8 @@ public sealed class MqttConnectionService(
     ISecretSource secrets,
     TimeProvider time,
     ILogger<MqttConnectionService> logger,
-    Commands.CommandDispatcher? commands = null) : BackgroundService
+    Commands.CommandDispatcher? commands = null,
+    Power.PowerService? power = null) : BackgroundService
 {
     private static readonly TimeSpan MissingPasswordLogInterval = TimeSpan.FromMinutes(10);
     private DateTimeOffset _lastMissingPasswordLog = DateTimeOffset.MinValue;
@@ -93,6 +94,10 @@ public sealed class MqttConnectionService(
             {
                 haStatus.Writer.TryWrite(e.ApplicationMessage.ConvertPayloadToString() ?? "");
             }
+            else if (power is not null && e.ApplicationMessage.Topic == Topics.ConfigPower)
+            {
+                power.OnConfigMessage(e.ApplicationMessage.PayloadSegment);
+            }
             else if (commands is not null && e.ApplicationMessage.Topic.StartsWith(Topics.CommandPrefix, StringComparison.Ordinal))
             {
                 // Retain-Flag mitgeben: retained Kommandos verwirft der Prozessor (§14.1).
@@ -129,12 +134,16 @@ public sealed class MqttConnectionService(
         {
             // Reihenfolge §2: LWT (beim Verbinden) → Discovery → Zustände → availability online.
             await hub.AttachAsync(sink, ct).ConfigureAwait(false);
-            await client.SubscribeAsync(
-                new MqttClientSubscribeOptionsBuilder()
-                    .WithTopicFilter(f => f.WithTopic(Topics.HomeAssistantStatus).WithAtLeastOnceQoS())
-                    .WithTopicFilter(f => f.WithTopic(Topics.CommandFilter).WithAtLeastOnceQoS())
-                    .Build(),
-                ct).ConfigureAwait(false);
+            var subscribe = new MqttClientSubscribeOptionsBuilder()
+                .WithTopicFilter(f => f.WithTopic(Topics.HomeAssistantStatus).WithAtLeastOnceQoS())
+                .WithTopicFilter(f => f.WithTopic(Topics.CommandFilter).WithAtLeastOnceQoS());
+            if (power is { Enabled: true })
+            {
+                // power-v1 §2: retained Regel von HA (ACL: herdr_bridge liest herdr/config/#).
+                subscribe.WithTopicFilter(f => f.WithTopic(Topics.ConfigPower).WithAtLeastOnceQoS());
+            }
+
+            await client.SubscribeAsync(subscribe.Build(), ct).ConfigureAwait(false);
             Published?.Invoke();
 
             while (!ct.IsCancellationRequested)

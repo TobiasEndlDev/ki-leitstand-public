@@ -18,6 +18,9 @@ public sealed class BridgeConfig
     /// <summary>Phase 5 (mqtt-v1 §15). Fehlt der Abschnitt: Leitstand-Funktionen aus, Status <c>aus</c>.</summary>
     public LeitstandConfig? Leitstand { get; set; }
 
+    /// <summary>briefing-workflow P1 (power-v1 §6). Fehlt der Abschnitt: <c>status: aus</c>.</summary>
+    public PowerConfig? Power { get; set; }
+
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "herdr-ha-bridge", "bridge.yaml");
 
@@ -54,6 +57,13 @@ public sealed class BridgeConfig
             if (string.IsNullOrWhiteSpace(ls.WorkspaceLabel) || string.IsNullOrWhiteSpace(ls.PaneLabel)) errors.Add("leitstand.workspace_label/pane_label");
             if (ls.OutboxScanSeconds < 5 || ls.BlockedAfterSeconds < 10 || ls.LageIntervalSeconds < 60 || ls.QuestionTimeoutSeconds < 30
                 || ls.ProposalTtlSeconds < 60) errors.Add("leitstand.*_s zu klein");
+        }
+
+        if (Power is { Enabled: true } pw)
+        {
+            if (pw.WhisperPort is <= 0 or > 65535) errors.Add("power.whisper_port");
+            if (pw.KiNachlaufMinutes is < 1 or > 60) errors.Add("power.ki_nachlauf_min (1..60)");
+            if (string.IsNullOrWhiteSpace(pw.NicName) || ContainsPlaceholder(pw.NicName)) errors.Add("power.nic_name");
         }
 
         if (errors.Count > 0)
@@ -210,4 +220,24 @@ public sealed class LeitstandConfig
     public int ProposalTtlSeconds { get; set; } = 1800;
 
     public string ResolvedDir => Environment.ExpandEnvironmentVariables(Dir);
+}
+
+/// <summary>Standby-Steuerung (power-v1 §6). <c>enabled</c> und <c>suspend</c> sind standardmäßig aus.</summary>
+public sealed class PowerConfig
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>false: alles läuft, nur der Standby selbst wird durch das Audit <c>power_suspend_simulated</c> ersetzt.</summary>
+    public bool Suspend { get; set; }
+
+    /// <summary>Lokaler Port des Whisper-Dienstes (Blocker <c>ki_anfrage</c>).</summary>
+    [YamlMember(Alias = "whisper_port")]
+    public int WhisperPort { get; set; }
+
+    [YamlMember(Alias = "ki_nachlauf_min")]
+    public int KiNachlaufMinutes { get; set; } = 5;
+
+    /// <summary>Anzeigename des Netzwerkadapters für die Selbstprüfung <c>nic_wecken</c>.</summary>
+    [YamlMember(Alias = "nic_name")]
+    public string NicName { get; set; } = "";
 }

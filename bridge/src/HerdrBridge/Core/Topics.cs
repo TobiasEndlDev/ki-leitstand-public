@@ -28,6 +28,10 @@ public static class Topics
     public const string EventLeitstandAnswer = "herdr/event/leitstand_answer";
     public const string UiLeitstandQuestion = "herdr/ui/leitstand_question";
 
+    // briefing-workflow P1 (power-v1 §2)
+    public const string ConfigPower = "herdr/config/power";
+    public const string StatePower = "herdr/state/power";
+
     public const string Online = "online";
     public const string Offline = "offline";
 }
