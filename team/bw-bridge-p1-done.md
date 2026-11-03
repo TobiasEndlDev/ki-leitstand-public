@@ -1,0 +1,39 @@
+# Übergabe Bridge-Entwickler: briefing-workflow Phase 1
+
+Stand: 03.11.2026 · Branch `bridge-dev` (nicht gepusht, nicht nach main) · Grundlage: power-v1 **v1.1** (main gemerged), cmd.schema 1.1.
+
+## Was
+
+- **`HerdrBridge.Rules`** (neu, reine Funktionen, keine Paketabhängigkeit, kein I/O): `PowerRules.Validate` (§3 inkl. v1.1 `unlesbar` nur mit `wach_halten`) und `PowerHold` (§7). Grund-Codes: `too_large, bad_json, not_object, extra_field, bad_version, bad_policy, bad_idle_min, bad_gruende, unknown_grund, duplicate_grund, unlesbar_needs_wach_halten, bad_gruende_count, bad_ts`. Bestehende Prüfungen nicht umgezogen; `CommandParser` ruft nur `PowerHold.TryReadMinutes`.
+- **`Power/`-Modul** (`PowerService`, `PowerPlatform`): Abo `herdr/config/power` (nur bei `enabled`), `herdr/state/power` (bei Änderung + alle 60 s, retained), Discovery `sensor.pc_standby_status`, Blocker §5, Ablauf §6, Selbstprüfung §8 (Start + alle 6 h), Sperre §9. Win32 per P/Invoke: `GetLastInputInfo`, `SetSuspendState`, `AdjustTokenPrivileges`, `LockWorkStation`, `WTSQuerySessionInformation(WTSSessionInfoEx)`. `powercfg` nur mit Argument-Array, Zeitlimit 10 s, Auswertung über Hex-Werte/GUIDs.
+- **`power_hold`**: Allowlist, Parser, Prozessor (`not_enabled` ohne aktivierte Funktion), Rate-Limit wie `local_ai_mode` (1/s und 1 je 30 s).
+- **Konfiguration** `power:` in `bridge.example.yaml` (`enabled: false`, `suspend: false`). Platzhalter `nic_name` wird nur bei `enabled: true` geprüft.
+- **Schicht 1**: `bridge/scripts/register-autologon-lock.ps1` (registriert nur mit `-Register`, `-WhatIf`, `-Unregister`). Nicht registriert.
+
+## Tests
+
+- Rules: 29 (Negativtests aus dem Auftrag + `unlesbar` mit `schlafen_erlaubt` abgelehnt).
+- Bridge: 35 neue in `PowerTests.cs` (jede Blocker-Zeile, Ankündigung/Abbruch/Ausführung, Regelwechsel während der Ankündigung, `fehlt`/`ungueltig` → `wach_regel`, Halt, Rate-Limit, Sperre mit drei Einzel-Negativen, Selbstprüfung, Discovery, Config). Alles mit Fakes, kein echter Standby, keine echte Sperre.
+- Gesamt: Rules 29/29, Bridge 845/846. **Der eine Fehler ist nicht von mir:** `JobCatalogTests.RepoCatalog_ParsesThreeVoiceJobs` liest das Repo-`jobs.yaml`, das auf main seit Commit `2bd4e14` `jobs: []` ist. Mit meinen Änderungen ist 811 + 34 = 845 grün. Außerhalb meiner Dateigrenzen, daher nicht angefasst.
+- Keine bestehende Testerwartung geändert. Die Discovery-Liste in `DiscoveryTests` bleibt gleich: der neue Sensor kommt nur über `Discovery.Options.Power` (der Power-Dienst schaltet ihn im Hub ein).
+
+## Abweichungen und Annahmen
+
+1. **Sperre §9 nur bei `power.enabled: true`.** Ohne Abschnitt/ausgeschaltet läuft nichts (weder Standby noch Sperre). Sonst bräuchte jeder Test-Host eine Sperre.
+2. **Fehlende Quelle** → Blocker: Eingabe nicht lesbar = `eingabe`; Herdr weg/kein Abgleich = `agent:unbekannt` (**nicht im Vertrag, bitte bestätigen**); Strata `unbekannt` oder TCP-Tabelle nicht lesbar = `ki_anfrage`. Folge: ist Strata dauerhaft nicht erreichbar, schläft der PC nie.
+3. `freigabe_offen` zählt alle offenen normalen Freigaben (auch Leitstand-Vorschläge), keine Hochrisiko-Hinweise.
+4. Nach der Veröffentlichung `standby` wird nach der Wartezeit (2 s) **erneut geprüft**; kommt in der Zeit Eingabe, Halt oder Regeländerung, wird abgebrochen. Zusätzlicher Schutz, im Vertrag nicht verlangt.
+5. Nach simuliertem Standby wie nach echtem Aufwachen: `leerlauf_s` beginnt bei 0.
+6. Sperre §9 „keine Eingabe seit Anmeldung“ = letzte Eingabe liegt mindestens so lange zurück wie die Anmeldung (5 s Toleranz). Sitzung/Eingabe nicht lesbar → keine Sperre.
+7. `whisper_port` hat im Beispiel den Wert 10300 (Wyoming-Standard) als Beispielwert.
+8. Die Auswertung läuft im festen Takt von 10 s (Regeländerung und Halt lösen sofort aus).
+
+## Offene Punkte
+
+- WTS-Sperrflag nur für den **entsperrten** Fall geprüft (lesend, hier: `Locked=False`, Anmeldezeit passt zur Laufzeit). Der gesperrte Fall ist nicht getestet, um keine echte Sperre auszulösen. Bitte bei der ersten echten Abnahme einmal mit gesperrter Sitzung beobachten (`sperre_nachgeholt`).
+- ACL (`topic read herdr/config/#`) liegt außerhalb meiner Dateien.
+- `power.suspend: true` und `enabled: true` nur schrittweise einschalten (erst simuliert beobachten).
+
+## Antwort Admin-Frage Schicht 1
+
+Voraussichtlich **kein Admin nötig**: gleiche Form wie `install-autostart.ps1` (eigener Benutzer, Trigger „bei Anmeldung“ mit `-User`, `RunLevel Limited`); das Skript liest nur `AutoAdminLogon`, nie das Kennwort. Nicht ausprobiert, nur über `-WhatIf` geprüft. Meldet Windows „Zugriff verweigert“, gibt das Skript einen ADMIN-SCHRITT-Hinweis aus.

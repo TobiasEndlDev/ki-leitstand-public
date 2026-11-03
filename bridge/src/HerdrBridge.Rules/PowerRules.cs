@@ -34,7 +34,7 @@ public static partial class PowerRules
 
     public static readonly IReadOnlySet<string> Reasons = new HashSet<string>(StringComparer.Ordinal)
     {
-        "ki_immer", "ki_zeitplan", "pc_immer", "pc_zeitplan", "leerlauf",
+        "ki_immer", "ki_zeitplan", "pc_immer", "pc_zeitplan", "leerlauf", "unlesbar",
     };
 
     private static readonly HashSet<string> Fields = new(StringComparer.Ordinal) { "v", "policy", "idle_min", "gruende", "ts" };
@@ -105,6 +105,12 @@ public static partial class PowerRules
                 }
 
                 gruende.Add(text);
+            }
+
+            // v1.1: "unlesbar" nur mit wach_halten gültig.
+            if (gruende.Contains("unlesbar") && p.GetString() != KeepAwake)
+            {
+                return Fail("unlesbar_needs_wach_halten");
             }
 
             if (gruende.Count is < 1 or > 4)

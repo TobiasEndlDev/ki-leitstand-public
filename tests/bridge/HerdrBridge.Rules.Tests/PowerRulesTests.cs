@@ -21,6 +21,7 @@ public class PowerRulesTests
         Assert.Equal(30, r.Rule!.IdleMin);
         Assert.True(r.Rule.SleepAllowed);
         Assert.True(Check(Rule(policy: "\"wach_halten\"", idle: "10", gruende: "[\"ki_immer\",\"ki_zeitplan\",\"pc_immer\",\"pc_zeitplan\"]")).Ok);
+        Assert.True(Check(Rule(policy: "\"wach_halten\"", gruende: "[\"unlesbar\"]")).Ok); // v1.1
         Assert.True(Check(Rule(idle: "240", ts: "\"2026-11-03T10:04:59Z\"")).Ok);
     }
 
@@ -36,6 +37,7 @@ public class PowerRulesTests
     [InlineData("gruende", "[\"leerlauf\",\"leerlauf\"]", "duplicate_grund")]
     [InlineData("gruende", "[\"sonstiges\"]", "unknown_grund")]
     [InlineData("gruende", "[]", "bad_gruende_count")]
+    [InlineData("gruende", "[\"unlesbar\"]", "unlesbar_needs_wach_halten")]
     [InlineData("gruende", "[\"ki_immer\",\"ki_zeitplan\",\"pc_immer\",\"pc_zeitplan\",\"leerlauf\"]", "bad_gruende_count")]
     [InlineData("ts", "\"2026-11-03T10:05:01Z\"", "bad_ts")]
     [InlineData("ts", "\"2026-11-03T10:00:00+01:00\"", "bad_ts")]
