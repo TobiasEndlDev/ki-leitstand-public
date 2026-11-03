@@ -268,7 +268,7 @@ ausnahmen:
 
 - `ausnahme` nach `^A-[0-9]{1,3}$`, `projekt` nach dem id-Muster, `klasse` ∈ {gelb, rot}, `route` ∈ {cloud, gemischt}, `bis` Datum `yyyy-MM-dd`, höchstens 20 Einträge, Datei ≤ 8 KB, kein Reparse-Point.
 - Gelesen **bei jeder Vorprüfung** (keine Bridge-Neustarts nötig). Fehlt die Datei: keine Ausnahmen. Ungültig: keine Ausnahmen, Log-Warnung, `C_ausnahme` = fehler für Briefings mit `data.ausnahme`.
-- Wirkung nur auf `C_rot_cloud` (fehler → hinweis). Alle anderen Prüfpunkte, insbesondere `C_secret`, `C_ip`, `C_host`, `C_mac` und der gesperrt-Pfad §5.1, bleiben unverändert.
+- Wirkung nur auf `C_rot_cloud` (fehler → hinweis); Einträge mit `klasse: gelb` oder `route: gemischt` erzeugen nur den Hinweis `C_ausnahme` (für Checkliste C2), sonst keine Prüfwirkung. Alle anderen Prüfpunkte, insbesondere `C_secret`, `C_ip`, `C_host`, `C_mac` und der gesperrt-Pfad §5.1, bleiben unverändert.
 - Der Kopf-Wert `data.ausnahme` ist optional (nicht in `A_pflichtfeld`), Muster wie `ausnahme`.
 - Die Annahme-Sitzung sieht das Ergebnis über `vorpruefung.json` (Code `C_ausnahme`) und bewertet C2 der Checkliste danach.
 
