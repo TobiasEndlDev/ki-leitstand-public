@@ -43,3 +43,37 @@ Daneben habe ich einen Befund „hoch“ im **Bestand** gefunden, außerhalb des
 
 - **Rules-Diff 1.2 (`PreCheck.cs`, `Ausnahmen.cs`, `WorkflowPolicy.cs`): freigeben.** Für diesen Diff gibt es keinen Befund „hoch“ oder „mittel“.
 - **H-1** als eigenen, kleinen Rules-Fix beauftragen, vor `workflow.enabled: true` (bzw. sofort, falls schon aktiv). M-1 behebt der Koordinator im Text, N-1 bis N-3 nach Belieben.
+
+## Nachprüfung H-1 (Fix `bb9b15e`, Merge `a1784ab`) und N-1
+
+04.11.2026, nur H-1 und N-1. Gelesen: `YamlGuard.cs` und alle Aufrufe, die Teständerungen und der Nachtrag in `team/bw-bridge-p2-done.md`. Geprüft habe ich mit der frisch gebauten Debug-Bridge (`--vorpruefen`). Dazu kam eine eigene Probe-Konsole im Scratch-Ordner. Sie ruft `YamlGuard.IsTooDeep` und YamlDotNet getrennt auf, aus derselben `HerdrBridge.Rules.dll` und `YamlDotNet.dll`. Im Repo habe ich nur diese Datei geändert.
+
+**Ergebnis: H-1 ist nicht behoben.** Ein Briefing-Kopf mit 7,6 KB kommt am Guard vorbei und bringt den Prozess weiter per Stack Overflow zum Absturz (H-1b). N-1 ist erledigt.
+
+**Tests:** einmal mit `--blame-hang-timeout 60s` gelaufen, Exit 0. Rules **249/249**, Bridge **954 bestanden + 1 übersprungen** (`ReparsePoint_Ungueltig`). Danach lief kein `testhost.exe` mehr.
+
+### Ohne Befund
+1. **Abdeckung:** Der Guard steht vor jedem YamlDotNet-Aufruf auf Datei-YAML. Das sind Eingang (`WorkflowService.cs:444`), `PreCheck.cs:322`, `Ausnahmen.cs:51`, `ProjectRegister` (`WorkflowModels.cs:53`), `WorkflowSettings` (`:116`), `BridgeConfig.cs:38` und `JobCatalog.cs:81`. Weitere YamlDotNet-Aufrufe gibt es in `bridge/src` nicht, gesucht nach `YamlStream`, `DeserializerBuilder` und `Deserialize<`. Der Guard wirft `YamlException`, und die fangen alle Aufrufer schon ab, fail-closed.
+2. **Grenze 64:** `IsTooDeep` addiert je Zeile Einrückung, führende `- `-Folge und offene Flow-Klammern. Liegt die Summe über 64, ist die Datei ungültig. Die Schleife ist linear, ohne Rekursion.
+3. **Meine Proben per CLI:** Die Köpfe mit 3800 und 4000 Ebenen `[` ergeben jetzt sauber `A_kopf` „kein lesbares YAML“, ohne Absturz. Bei 8000 Ebenen kommt `A_kopf` „Kopf endet nicht … 8 KB“. `ausnahmen.yaml` mit 3800 und 4000 Ebenen ist ungültig, mit 8000 Ebenen greift die Größenprüfung.
+4. **N-1:** `[SymlinkFact]` meldet den Test jetzt als übersprungen, wenn sich kein Symlink anlegen lässt. Hier ist er übersprungen, die Reparse-Prüfung ist also weiter nicht durch einen Lauf belegt. Das steht so offen in der Übergabe. Den Hinweis, dass eine Junction für eine Datei nicht geht, nehme ich an. Erledigt.
+
+### H-1b (hoch): Der Guard lässt sich umgehen, der Absturz bleibt innerhalb von 8 KB
+- **Block-Verschachtelung über `? `:** Der Guard zählt `- ` nur am Zeilenanfang und `? ` gar nicht. `x:\n ` gefolgt von `"? - "` × n verschachtelt n Ebenen in einer Zeile, je Ebene 4 Zeichen, der Guard sieht Tiefe 2. `"- ? "` × n verhält sich genauso.
+  - **Beleg per CLI:** Ein Kopf `---\nbriefing: 1\nid: demo\nx:\n ` + `"? - "`×1900 + `a\n---` (**7650 B**, also unter der 8-KB-Grenze) ergibt `Stack overflow. at YamlDotNet.Core.Parser.ParseNode(…)`, und der Prozess endet. Mit `ausnahmen.yaml` (×1900) passiert dasselbe.
+  - **Grenze:** Bei ×1500 kommt noch sauber `A_kopf`, weil YamlDotNet mit `MaximumRecursionLevelReachedException` abbricht. Die Probe-Konsole bestätigt: Bei `"? - "`×2000 meldet der Guard `IsTooDeep = false`, danach folgt der Stack Overflow in `Parser.ParseNode`.
+  - **Folge:** wie bei H-1. Eine Datei `briefing-<x>.md` im Download-Ordner führt zu einer Absturzschleife der Bridge. Der Eingang nutzt denselben Guard und `YamlStream` (`WorkflowService.cs:444-445`).
+- **`]` in Kommentar oder Anführungszeichen:** Ein `]`/`}` in einem Kommentar oder String senkt den Zähler, YamlDotNet sieht dort aber keine Klammer. `[[…[ #]]…]` je Zeile sowie `["]", [ "]", […` bleiben deshalb für den Guard unter 64.
+  - **Proben:** 100 echte Ebenen kommen am Guard vorbei und werden geparst. In 8 KB passen so höchstens etwa 2650 Ebenen (Kommentar) bzw. 1150 (Anführungszeichen). Dort bricht YamlDotNet mit `MaximumRecursionLevelReachedException` sauber ab, also kein Absturz innerhalb von 8 KB.
+  - **Dateien ohne Größengrenze:** `projects.yaml`, `workflow.yaml`, `jobs.yaml` und `bridge.yaml` werden ohne Größengrenze gelesen (`File.ReadAllText`). Dort stürzt die Kommentar-Variante mit 4000 Ebenen (12 KB) im Scanner ab (Probe-Konsole). Diese Dateien pflegt nur Tobias, das ist niedriger zu gewichten, bleibt aber ein Absturz.
+- **Ursache:** Ein Zähler über Zeichen kann die YAML-Grammatik nicht nachbilden. Indikatoren mitten in der Zeile (`? `, `- ` nach `? `, `: ` mit Block-Inhalt) und Zeichen in Kommentaren und Strings lassen sich nicht vollständig erfassen.
+- **Empfehlung:**
+  - **(a) Tragend:** Alle YamlDotNet-Aufrufe in einem gemeinsamen Helfer bündeln, z. B. `YamlGuard.Run(Func<T>)`. Er führt den Aufruf auf einem eigenen Thread mit großem Stack aus (`new Thread(…, 256 * 1024 * 1024)`, `Join`) und gibt Ausnahmen weiter. Mit 1 MB stürzt es bei etwa 1500–3800 Ebenen ab. Die Tiefe ist durch die Eingabelänge begrenzt, bei 8 KB also auf unter etwa 8000 Ebenen. Ein großer Stack schließt den Absturz damit unabhängig von der Syntax aus.
+  - **(b)** Eine Größengrenze, z. B. 64 KB, auch für `projects.yaml`, `workflow.yaml`, `jobs.yaml` und `bridge.yaml`. Sonst hilft auch (a) nur bis zu einer bestimmten Länge.
+  - **(c)** Den Guard als frühen Filter behalten. Zusätzlich sollte er `? ` und `- ` überall in der Zeile zählen, nicht nur am Anfang, und `]`/`}` nur außerhalb von `#…`-Kommentaren und Anführungszeichen abziehen. Grob genügt das, fail-closed.
+  - **(d)** Tests mit `"? - "`×1900 und `"- ? "`×1900 im Kopf (Eingang und PreCheck) und in `ausnahmen.yaml`. Dazu die Kommentar-Variante mit 4000 Ebenen in `projects.yaml`. Diese Tests würden heute den Testhost beenden. Sie belegen den Fix also erst, wenn (a) umgesetzt ist.
+
+### Freigabe-Empfehlung Rules-Diff gesamt (1.2 + H-1)
+- **1.2 (`PreCheck.cs` Ausnahme und `A_id`, `Ausnahmen.cs`, `WorkflowPolicy.cs`): weiterhin freigeben.**
+- **H-1-Fix (`YamlGuard.cs` und die Aufrufe): als Verbesserung übernehmen,** er schließt die reine Flow- und `- `-Verschachtelung. **Aber nicht als Behebung von H-1 abnehmen.**
+- **`workflow.enabled: true` erst nach H-1b (a) und (d).** Ist der Workflow schon aktiv, die Korrektur sofort beauftragen. Der Fix ändert wieder Rules (`YamlGuard.cs`) und ist damit freigabepflichtig. Danach bitte erneut kurz nachprüfen lassen.
