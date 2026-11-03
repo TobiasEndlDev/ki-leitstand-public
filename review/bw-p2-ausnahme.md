@@ -77,3 +77,39 @@ Daneben habe ich einen Befund „hoch“ im **Bestand** gefunden, außerhalb des
 - **1.2 (`PreCheck.cs` Ausnahme und `A_id`, `Ausnahmen.cs`, `WorkflowPolicy.cs`): weiterhin freigeben.**
 - **H-1-Fix (`YamlGuard.cs` und die Aufrufe): als Verbesserung übernehmen,** er schließt die reine Flow- und `- `-Verschachtelung. **Aber nicht als Behebung von H-1 abnehmen.**
 - **`workflow.enabled: true` erst nach H-1b (a) und (d).** Ist der Workflow schon aktiv, die Korrektur sofort beauftragen. Der Fix ändert wieder Rules (`YamlGuard.cs`) und ist damit freigabepflichtig. Danach bitte erneut kurz nachprüfen lassen.
+
+## Nachprüfung H-1b (Fix `09c0a3c`, Merge `d6ea97e`)
+
+04.11.2026, nur H-1b. Gelesen habe ich `YamlGuard.cs`, `Core/YamlFile.cs`, alle Aufrufe und die Teständerungen. Geprüft habe ich mit der frisch gebauten Debug-Bridge (`--vorpruefen`) und mit der Probe-Konsole im Scratch-Ordner, die `HerdrBridge.Rules.dll` und `YamlDotNet.dll` aus dem Build lädt. Im Repo habe ich nur diese Datei geändert.
+
+**Ergebnis: H-1b ist behoben.** Den Absturz schließt jetzt der große Stack aus, nicht mehr der Frühfilter, und das unabhängig von der Syntax. Ohne Befund hoch oder mittel.
+
+**Tests:** einmal mit `--blame-hang-timeout 60s` gelaufen, Exit 0. Rules **254/254**, Bridge **960 bestanden + 1 übersprungen** (Symlink, N-1). Danach lief kein `testhost.exe` mehr.
+
+### Ohne Befund
+1. **Jeder YamlDotNet-Aufruf läuft über `YamlGuard.Run`:** Eingang (`WorkflowService.cs:444`), `PreCheck.cs:322`, `Ausnahmen.cs:51`, `WorkflowModels.cs:53/115` (Register, Einstellungen), `BridgeConfig.cs:41` und `JobCatalog.cs:82`. In den übrigen Dateien, die YamlDotNet erwähnen (`Program.cs`, `JobService.cs`), steht es nur in `catch`-Klauseln. Sonst nutzt kein Projekt in `bridge/src` YamlDotNet.
+2. **64-KB-Grenzen:** `Run` prüft vor dem Parse die Länge in Zeichen und in UTF-8-Bytes. `YamlFile.ReadAllText` prüft die Dateigröße schon vor dem Lesen (`projects.yaml`, `workflow.yaml`, `jobs.yaml`, `bridge.yaml`, auch `--register`). Überschreitungen landen über `IOException` in den bestehenden Fehlerpfaden. Probe `projects.yaml` mit 100 KB → `B_register` fehler. Kopf und `ausnahmen.yaml` bleiben bei 8 KB.
+3. **Proben per CLI:** Je für Kopf, `ausnahmen.yaml` und `projects.yaml` (`--register`) habe ich diese Muster geprüft:
+   - `? - `×1900 und `- ? `×1900 (7,6 KB)
+   - Kommentar-Variante mit 4000 Ebenen (12 KB)
+   - Anführungszeichen-Variante mit 4000 Ebenen (28 KB)
+   - mehrzeiliger String mit 4000 Ebenen (44 KB)
+   - `[`×4000
+   - `? - `×16000 (64 KB)
+
+   **Kein Absturz**, Exit 0 überall. Das Ergebnis ist jeweils `A_kopf` fehler, „ausnahmen.yaml ungültig/größer als 8 KB“ bzw. `B_register` fehler.
+4. **Der Stack trägt auch ohne Filter:** Mit dem Frühfilter umgangen habe ich direkt auf einem Thread mit `YamlGuard.StackBytes` geparst. Das sind die tiefsten Eingaben, die 64 KB erlauben: `[`×32000, `? - `×16000 und `- ? `×16000. Ergebnis: sauber `MaximumRecursionLevelReachedException`, kein Absturz. Der Commit des Prozesses lag dabei in der Spitze bei 39–65 MB (einschließlich Heap).
+5. **Speicher:**
+   - **Nur reserviert:** Ein Aufruf mit normalem YAML belegt nicht 256 MB, sondern nur den genutzten Stack. Bei 20 gleichzeitigen `Run` (je 300 ms) stieg der Commit des Prozesses auf **27 MB**, die Zahl der Threads auf 50. Die 20 × 256 MB sind also nur Adressraum, kein Commit.
+   - **Kein Commit-Druck:** Das Commit-Limit vom 03.11. wird dadurch nicht berührt.
+   - **Keine Thread- und Handle-Lecks:** 24.000 Aufrufe, davon ein Drittel mit Exception im Parse. Danach liefen weiter 8 Threads, die Handles blieben bei 214–215 und der Commit stabil bei 24–31 MB, ohne Anstieg über die Runden. Der Thread wird je Aufruf mit `Join` beendet und als `IsBackground` angelegt, Exceptions kommen mit `ExceptionDispatchInfo` und gleichem Typ beim Aufrufer an. Die bestehenden `catch`-Filter greifen also weiter.
+
+### N-4 (niedrig, Hinweis): Der Frühfilter bleibt umgehbar, ohne Folgen
+- Der Zustand „in Anführungszeichen“ wird je Zeile zurückgesetzt. Ein mehrzeiliger String mit `]` in der Folgezeile senkt deshalb den Zähler. 100 echte Ebenen kommen durch (`IsTooDeep = false`), ab etwa 1000 Ebenen bricht YamlDotNet selbst mit `MaximumRecursionLevelReachedException` ab, bei 70 KB greift die Größengrenze. Da (a) trägt, ist das ohne Folgen. Empfehlung: nichts tun, oder im Kommentar „Frühfilter, nicht vollständig“ belassen. Das steht so schon in der XML-Doku.
+- `thread.Join()` hat kein Zeitlimit. Ein sehr langsamer Parse würde den Aufrufer blockieren. Mit 64 KB Eingabe und dem Alias-Test aus P2 sehe ich dafür keinen Fall, also nur zur Kenntnis.
+
+### Freigabe-Empfehlung Rules-Diff gesamt (1.2 + H-1 + H-1b) und `enabled`
+- **Rules-Diff gesamt freigeben:** `PreCheck.cs` (Ausnahme, `A_id`, `Run`), `Ausnahmen.cs`, `WorkflowPolicy.cs`, `WorkflowModels.cs` und `YamlGuard.cs`.
+- **`workflow.enabled: true`: aus Sicht von H-1/H-1b möglich.** Davor zwei Punkte:
+  - Die installierte Bridge muss auf diesen Stand gebracht werden. Meine Proben liefen nur gegen die Debug-Bridge, die installierte habe ich nicht angefasst.
+  - Den Reparse-Test (N-1) einmal mit Rechten laufen lassen, wenn Tobias ihn belegt haben will.
