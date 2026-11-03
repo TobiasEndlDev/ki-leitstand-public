@@ -150,7 +150,7 @@ public sealed partial class WorkflowService
         {
             if (File.Exists(SettingsFile))
             {
-                text = File.ReadAllText(SettingsFile, Encoding.UTF8);
+                text = YamlFile.ReadAllText(SettingsFile);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -441,9 +441,11 @@ public sealed partial class WorkflowService
         try
         {
             var yaml = string.Join('\n', lines.Skip(1).Take(end - 1));
-            HerdrBridge.Rules.YamlGuard.EnsureShallow(yaml);
-            new YamlDotNet.RepresentationModel.YamlStream().Load(new StringReader(yaml)); // doppelte Schlüssel werfen
-            map = new DeserializerBuilder().Build().Deserialize<object?>(yaml) as IDictionary<object, object>;
+            map = HerdrBridge.Rules.YamlGuard.Run(yaml, () =>
+            {
+                new YamlDotNet.RepresentationModel.YamlStream().Load(new StringReader(yaml)); // doppelte Schlüssel werfen
+                return new DeserializerBuilder().Build().Deserialize<object?>(yaml);
+            }) as IDictionary<object, object>;
         }
         catch (Exception ex) when (ex is YamlException or InvalidCastException or ArgumentException or InvalidOperationException)
         {
@@ -601,7 +603,7 @@ public sealed partial class WorkflowService
     {
         try
         {
-            return File.Exists(RegisterFile) ? ProjectRegister.Parse(File.ReadAllText(RegisterFile, Encoding.UTF8)) : null;
+            return File.Exists(RegisterFile) ? ProjectRegister.Parse(YamlFile.ReadAllText(RegisterFile)) : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

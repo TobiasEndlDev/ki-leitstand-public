@@ -36,7 +36,7 @@ public sealed class FileJobSource(string path, ILogger<FileJobSource> logger) : 
                 return [];
             }
 
-            var result = JobCatalog.Parse(File.ReadAllText(path));
+            var result = JobCatalog.Parse(YamlFile.ReadAllText(path));
             foreach (var error in result.Errors)
             {
                 logger.LogWarning("jobs.yaml: {Error} – Job nicht verfügbar", error);

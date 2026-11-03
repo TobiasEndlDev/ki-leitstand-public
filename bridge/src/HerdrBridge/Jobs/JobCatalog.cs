@@ -78,9 +78,8 @@ public static partial class JobCatalog
     public static LoadResult Parse(string yaml, Func<string, string>? expand = null)
     {
         expand ??= Environment.ExpandEnvironmentVariables;
-        HerdrBridge.Rules.YamlGuard.EnsureShallow(yaml);
         var deserializer = new DeserializerBuilder().WithNamingConvention(UnderscoredNamingConvention.Instance).Build();
-        var model = deserializer.Deserialize<FileModel?>(yaml) ?? new FileModel();
+        var model = HerdrBridge.Rules.YamlGuard.Run(yaml, () => deserializer.Deserialize<FileModel?>(yaml)) ?? new FileModel();
         var errors = new List<string>();
         var jobs = new List<JobDefinition>();
         if (model.Version != 1)

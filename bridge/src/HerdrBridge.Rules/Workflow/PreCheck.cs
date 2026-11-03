@@ -319,9 +319,11 @@ public static partial class PreCheck
         try
         {
             var yaml = string.Join('\n', c.Lines.Skip(1).Take(c.HeadEnd - 1));
-            YamlGuard.EnsureShallow(yaml);
-            new YamlStream().Load(new System.IO.StringReader(yaml)); // doppelte Schlüssel o. ä. werfen
-            var root = new DeserializerBuilder().Build().Deserialize<object?>(yaml);
+            var root = YamlGuard.Run(yaml, () =>
+            {
+                new YamlStream().Load(new System.IO.StringReader(yaml)); // doppelte Schlüssel o. ä. werfen
+                return new DeserializerBuilder().Build().Deserialize<object?>(yaml);
+            });
             if (root is not IDictionary<object, object> map)
             {
                 c.Add("A_kopf", Stufe.Fehler, "Kopf ist kein YAML-Objekt");

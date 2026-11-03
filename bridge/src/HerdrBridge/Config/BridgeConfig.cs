@@ -29,17 +29,16 @@ public sealed class BridgeConfig
 
     public static BridgeConfig Load(string path)
     {
-        var yaml = File.ReadAllText(path);
+        var yaml = YamlFile.ReadAllText(path);
         return Parse(yaml);
     }
 
     public static BridgeConfig Parse(string yaml)
     {
-        HerdrBridge.Rules.YamlGuard.EnsureShallow(yaml);
         var deserializer = new DeserializerBuilder()
             .WithNamingConvention(UnderscoredNamingConvention.Instance)
             .Build();
-        var config = deserializer.Deserialize<BridgeConfig?>(yaml) ?? new BridgeConfig();
+        var config = HerdrBridge.Rules.YamlGuard.Run(yaml, () => deserializer.Deserialize<BridgeConfig?>(yaml)) ?? new BridgeConfig();
         config.Validate();
         return config;
     }

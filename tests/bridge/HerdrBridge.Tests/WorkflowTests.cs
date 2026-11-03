@@ -115,6 +115,17 @@ public sealed class WorkflowIntakeTests
         Assert.Contains(h.Audit.Entries, a => a.Event == "briefing_rejected" && a.Reason == "kopf");
     }
 
+    [Theory]
+    [InlineData("? - ")]
+    [InlineData("- ? ")]
+    public async Task Verschachtelte_Indikatoren_1900_Ebenen_im_Kopf_werden_abgelehnt(string einheit)
+    {
+        await using var h = new WorkflowHarness();
+        await h.InitAsync();
+        await h.DropAsync("briefing-tief.md", "---\nbriefing: 1\nid: tief\nx: " + string.Concat(Enumerable.Repeat(einheit, 1900)) + "\n---\ntext");
+        Assert.Contains(h.Audit.Entries, a => a.Event == "briefing_rejected" && a.Reason == "kopf");
+    }
+
     [Fact]
     public async Task Tief_verschachtelte_Sequenz_im_Kopf_wird_abgelehnt()
     {
