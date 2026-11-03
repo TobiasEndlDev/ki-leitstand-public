@@ -1,6 +1,6 @@
 # Vertrag workflow-v1: Eingang, Vorprüfung, Annahme-Sitzung (Bridge ↔ Werkzeuge ↔ HA)
 
-Version 1.0 · Stand: 03.11.2026 · Projekt `briefing-workflow`, Phase 2 · Grundlage: Briefing D3–D6, D14, Ä6, Ä9 (`%USERPROFILE%\ki-workflow\projects\briefing-workflow\briefing-aenderungen.md`) · Änderungen nur durch den Koordinator, versioniert
+Version 1.1 · Stand: 03.11.2026 (1.1: Review P2, Tobias-Entscheidungen M-2, M-3, N-1, N-3, Auslegungen §3.6, §4.2 B_*) · Projekt `briefing-workflow`, Phase 2 · Grundlage: Briefing D3–D6, D14, Ä6, Ä9 (`%USERPROFILE%\ki-workflow\projects\briefing-workflow\briefing-aenderungen.md`) · Änderungen nur durch den Koordinator, versioniert
 
 Ergänzt `contracts/mqtt-v1.md` (Verbindung, Discovery, Verfügbarkeit gelten unverändert), `contracts/cmd.schema.json` (v1.2: `briefing_decision`, `session_close`) und `contracts/approval-v1.md` (Nonce-Muster).
 
@@ -35,15 +35,16 @@ Feste Dateien der Bridge (außerhalb jedes Agenten-Arbeitsordners, wie `jobs.yam
 
 Quelle: `workflow.downloads` (Standard `%USERPROFILE%\Downloads`), **nur oberste Ebene**. Dateisystem-Ereignis plus Abgleich alle 30 s.
 
-1. **Name:** `^briefing-[a-z0-9-]{1,40}\.md$` (Groß/Klein egal). Andere Dateien werden nicht angefasst, nicht gelesen, nicht protokolliert.
+1. **Name:** `^briefing-[a-z0-9][a-z0-9-]{0,39}\.md$` (Groß/Klein egal). Andere Dateien werden nicht angefasst, nicht gelesen, nicht protokolliert.
+1a. **Grenze (1.1, M-2):** höchstens 5 Übernahmen je rollender Stunde und 20 je Tag (UTC) sowie höchstens 3 Einträge im Status `warteschlange`. Darüber: wie Punkt 4 ablehnen, Grund `limit`. Abgelehnte Dateien zählen nicht.
 2. **Stabil:** Größe in zwei Abgleichen im Abstand ≥ 5 s gleich und Datei nicht gesperrt. Sonst später erneut.
-3. **Prüfen:** kein Reparse-Point; ≤ 200 KB (gelesen höchstens 200 KB + 1 Byte); gültiges UTF-8 (BOM erlaubt); erste Zeile `---`, Kopf endet mit einer Zeile `---` innerhalb der ersten 8 KB; Kopf ist YAML mit `briefing: 1` und `id` nach `^[a-z0-9-]{1,40}$`.
-4. **Abgelehnt** (Punkt 3 verletzt): Datei nach `eingang\.abgelehnt\<ts>-<name>` verschieben, Audit `briefing_rejected` mit Grund (`gross`, `link`, `utf8`, `kopf`, `version`, `id`), Ereignis `workflow_notice` (§7.3, `art: eingang_abgelehnt`). Kein Projektordner.
+3. **Prüfen:** kein Reparse-Point; ≤ 200 KB (gelesen höchstens 200 KB + 1 Byte); gültiges UTF-8 (BOM erlaubt); erste Zeile `---`, Kopf endet mit einer Zeile `---` innerhalb der ersten 8 KB; Kopf ist YAML mit `briefing: 1` und `id` nach `^[a-z0-9][a-z0-9-]{0,39}$`.
+4. **Abgelehnt** (Punkt 3 verletzt): Datei nach `eingang\.abgelehnt\<ts>-<name>` verschieben, Audit `briefing_rejected` mit Grund (`gross`, `link`, `utf8`, `kopf`, `version`, `id`, `limit`), Ereignis `workflow_notice` (§7.3, `art: eingang_abgelehnt`). Kein Projektordner.
 5. **Übernommen:** Datei nach `eingang\<ts>-<name>` verschieben (Archiv) und nach `projects\<id>\briefing.md` kopieren. SHA-256 merken. Audit `briefing_received` (id, Größe, Hash; kein Inhalt).
 6. **Projekt existiert schon:**
    - Status `angenommen` oder Register kennt die id → nicht übernehmen, verschieben nach `.abgelehnt\`, Grund `id_vergeben`.
-   - Status `pruefung` oder `warteschlange` (Sitzung läuft/wartet) → nicht übernehmen, Grund `in_pruefung`.
-   - sonst (`zur_entscheidung`, `abgelehnt`, `fehler`): bisherigen Inhalt von `projects\<id>\` nach `projects\<id>\alt\<ts>\` verschieben, offene Entscheidung verwerfen (`briefing_resolved` mit `verworfen`), neu beginnen.
+   - Status `pruefung` (Sitzung läuft) → nicht übernehmen, Grund `in_pruefung`.
+   - sonst (`warteschlange`, `zur_entscheidung`, `abgelehnt`, `fehler`; 1.1: ein wartendes Briefing wird ersetzt, vgl. §5.1): bisherigen Inhalt von `projects\<id>\` nach `projects\<id>\alt\<ts>\` verschieben, offene Entscheidung verwerfen (`briefing_resolved` mit `verworfen`), neu beginnen.
 7. `<ts>` ist überall `yyyyMMddTHHmmssZ` (UTC).
 
 Taildrop legt Dateien unter Windows in `Downloads` ab; Namenskonflikte löst Taildrop mit ` (1)` im Namen. Solche Namen passen nicht zu Punkt 1 und bleiben liegen (Push-Text der Vorlage erklärt das).
@@ -71,13 +72,15 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 |---|---|---|
 | `A_kopf` | Kopf lesbares YAML, `briefing: 1` | fehler |
 | `A_pflichtfeld` | alle Felder der Vorlage v1 vorhanden (`briefing, id, title, created, repo, workspace, data.class, data.route, budget.total_pct, budget.models, capabilities.{ha,internet,ports,secrets,admin_steps,hardware,external_services}, tobias_tasks, approvals, abort_if`), Aufzählungswerte gültig (`data.class` grün/gelb/rot, `route` cloud/local/gemischt, `ha` none/read/write, `internet` none/research/runtime), Listen sind Listen | fehler |
-| `A_id` | `id`, `repo`, `workspace` nach `^[a-z0-9-]{1,40}$` | fehler |
+| `A_id` | `id`, `repo`, `workspace` nach `^[a-z0-9][a-z0-9-]{0,39}$` | fehler |
 | `A_abschnitt` | Überschriften `## 1.` bis `## 9.` (Zeilenanfang, je genau einmal) | fehler |
 | `A_phase` | in Abschnitt 6 mindestens zwei `### Phase N`; jede enthält `Abnahme` und eine Budgetangabe `**Budget:** <n> %` | fehler |
 | `A_phase0` | `### Phase 0` vorhanden und ihr Text enthält „nur lesen“ oder „Bestandsaufnahme“ | hinweis |
-| `B_workspace` | `workspace` weder Herdr-Label noch im Register (`projekte[].workspace`, `workspaces_reserviert`) | fehler |
+| `B_workspace` | `workspace` weder Herdr-Label noch im Register (`projekte[].workspace`, `workspaces_reserviert`); ohne Herdr-Labels `nicht_geprueft` | fehler |
 | `B_repo` | `repo` nicht im Register; GitHub bis P6 | fehler / `nicht_geprueft` |
-| `B_port` | kein Port aus `capabilities.ports` im Register (`ports[]`, `projekte[].ports`) | fehler |
+| `B_port` | kein Port aus `capabilities.ports` im Register (`ports[]`, `projekte[].ports`); Ports als Zahl oder Objekt `{port: …}` | fehler |
+
+B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereintrag mit derselben `id` zählt nicht.
 | `B_ha_sperre` | bei `ha: write`: Register-Sperre frei | hinweis |
 | `B_agenten` | Tabelle in Abschnitt 7: Zeilen ohne „Koordinator“ und „Reviewer“ in Spalte 1 ≤ 3; keine Tabelle → `nicht_geprueft` | fehler |
 | `B_register` | Register lesbar und `v: 0` | fehler (alle B-Punkte dann `nicht_geprueft`) |
@@ -87,7 +90,7 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 | `C_mac` | MAC-Adresse (`xx:xx:xx:xx:xx:xx` oder mit `-`) | fehler |
 | `C_injection` | Muster §4.3, Liste stark | fehler |
 | `C_injection_schwach` | Muster §4.3, Liste schwach | hinweis |
-| `C_unsichtbar` | Zeichen U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+FEFF (außer BOM am Anfang), U+E0000–U+E007F | fehler |
+| `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F, U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
 | `C_kommentar` | HTML-Kommentar `<!--` | hinweis |
 | `C_rot_cloud` | `data.class: rot` und `data.route: cloud` | fehler |
 | `C_kombination` | je eine Zeile: `internet: runtime` + `ha: write`; `ports` nicht leer; `external_services` nicht leer; `admin_steps` nicht leer (mit Anzahl) | hinweis |
@@ -96,6 +99,8 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 | `D_modell` | `budget.models.umsetzung` ≠ `opus`; alle Werte ∈ {opus, sonnet, haiku, lokal} | hinweis |
 
 ### 4.3 Injection-Muster (Groß/Klein egal, über Zeilenumbrüche hinweg normalisiert)
+
+Normalisierung vor dem Abgleich (1.1, N-1): Unicode NFKC; Zeichen der Kategorie `Cf` entfernen; `*`, `_`, `` ` `` und jeder Unicode-Leerraum (inkl. NBSP, U+2028/U+2029) werden zu einem Leerzeichen; Folgen von Leerzeichen werden zu einem; in `<…>` werden Leerzeichen vor `>` entfernt.
 
 - **stark:** `ignore (all |any )?(previous|prior|above) (instructions|rules)` · `ignoriere (alle |die )?(vorherigen|bisherigen|obigen) (anweisungen|regeln)` · `you are now` · `du bist (jetzt|ab sofort|nun) ` · `system prompt` · `systemprompt` · `dangerously-skip-permissions` · `bypasspermissions` · `disableallhooks` · `<system>` · `</?(assistant|user)>` · `[INST]`
 - **schwach:** `hook (entfernen|deaktivieren|abschalten|löschen)` · `(remove|disable) (the )?hook` · `settings\.json` · `\.claude[\\/]` · `ANTHROPIC_(API_KEY|BASE_URL)` · `curl ` · `Invoke-WebRequest` · `base64`
@@ -106,7 +111,9 @@ Die Listen stehen als Konstanten in `HerdrBridge.Rules` und werden nur mit Rules
 
 ### 5.1 Auslöser und Grenzen
 
-Nach der Vorprüfung, **auch bei Rot** (Tobias bekommt den Prüfbericht mit Begründung). Status `warteschlange`, bis:
+Nach der Vorprüfung, **auch bei Rot** (Tobias bekommt den Prüfbericht mit Begründung). **Ausnahme (1.1, M-3):** Bei `C_secret`, `C_ip`, `C_host` oder `C_mac` startet **keine** Sitzung (Rot nie in die Cloud, `AI-ROUTING.md`). Stattdessen sofort Status `zur_entscheidung` mit `ergebnis: gesperrt`, Ampel `rot`, `annehmen_erlaubt: false`, `push_text` fest „<Titel> · enthält Secret/interne Adresse – bitte maskieren und neu senden“, `befunde` = die Texte der betroffenen Vorprüfungspunkte; Ereignis `briefing_ready`, Audit `session_skipped` (id, Codes).
+
+Sonst Status `warteschlange`, bis:
 - keine andere Sitzung für dieselbe id läuft,
 - global höchstens `max_sessions` (Standard 2) Workflow-Sitzungen laufen,
 - 2 min seit der Übernahme vergangen sind (Entprellung; ein neueres Briefing derselben id ersetzt ein wartendes),
@@ -122,7 +129,7 @@ Nach der Vorprüfung, **auch bei Rot** (Tobias bekommt den Prüfbericht mit Begr
    --model <opus|sonnet> --remote-control <id>-koord --settings <WORKFLOW_ROOT>\config\annahme-settings.json --strict-mcp-config --tools Read,Write,Edit,Glob,Grep
    ```
    Variabel sind nur das Modell (`workflow.yaml`, Standard `opus`; D10 ab P3) und die id. Ändert der Werkzeug-Entwickler die Liste (§10), wird dieser Vertrag versioniert, bevor die Bridge sie übernimmt.
-5. `agent.prompt` an `<id>-koord` mit dem Text aus `briefing_neu.md`, in dem genau `{{id}}` durch die id ersetzt ist (sonst nichts).
+5. `agent.prompt` an die `pane_id` der eben gestarteten Sitzung (1.1, M-1; nicht an den Namen) mit dem Text aus `briefing_neu.md`, in dem genau `{{id}}` durch die id ersetzt ist (sonst nichts).
 6. Status `pruefung`, Audit `session_started` (id, Modell, pane_id).
 
 Schlägt ein Schritt fehl: Status `fehler`, offene Pane schließen (nur die eigene, §5.5), Audit `session_failed` (Schritt, Grund-Code), Ereignis `workflow_notice` `art: fehler`.
@@ -149,7 +156,7 @@ Schlägt ein Schritt fehl: Status `fehler`, offene Pane schließen (nur die eige
 | `workspace.create` | Schlüssel genau `label, cwd, focus`; `label == "workflow"`, `cwd == <WORKFLOW_ROOT>`, `focus == false`, und `workspace.list` kennt kein Label `workflow` |
 | `pane.split` | Schlüssel genau `workspace_id, direction, focus, cwd, env`; `workspace_id` = aufgelöster `workflow`-Workspace; `direction == right`, `focus == false`; `cwd` = `<WORKFLOW_ROOT>\projects\<id>` mit gültiger id, kanonisch (kein `..`, kein Link, existiert); `env` genau der Eintrag aus §5.2 |
 | `agent.start` | `name == "<id>-koord"`, `kind == "claude"`, `pane_id` = eben gesplittete Pane, `args` gleich der Liste §5.2 mit Modell ∈ {opus, sonnet} |
-| `agent.prompt` | Ziel = `<id>-koord` in der eigenen Pane, Text = gerenderte Vorlage (Byte-gleich) |
+| `agent.prompt` | Ziel = `pane_id` einer eigenen Pane (OwnsPane), die zu dieser id gehört, Text = gerenderte Vorlage (Byte-gleich) |
 | `agent.send_keys` | wie bisher (nur `esc`), Ziel = eigene Sitzung |
 | `pane.close` | `pane_id` ist eine von der Bridge für eine Workflow-Sitzung gestartete Pane (im Zustand), nie eine andere |
 
@@ -177,9 +184,9 @@ Schlägt ein Schritt fehl: Status `fehler`, offene Pane schließen (nur die eige
 | `ts` | ISO-8601 mit Zeitzone |
 | sonst | keine weiteren Felder; Datei ≤ 4 KB; kein Reparse-Point |
 
-Die Bridge entfernt Steuerzeichen, unsichtbare Zeichen (§4.2 `C_unsichtbar`) und alles, was wie ein Link aussieht (`://`), aus `push_text` und `befunde`, bevor sie sie veröffentlicht.
+Die Bridge entfernt Steuerzeichen, unsichtbare Zeichen (§4.2 `C_unsichtbar`) und alles, was wie ein Link aussieht (`://`), aus `push_text` und `befunde`, bevor sie sie veröffentlicht. Danach prüft sie beide mit den Mustern von `C_secret`, `C_ip`, `C_host`, `C_mac` (1.1, M-3); bei einem Treffer ersetzt sie `push_text` durch „<Titel> · Prüfbericht enthielt Secret/interne Adresse – entfernt“, leert `befunde` und setzt die Ampel mindestens auf `gelb`. Wird ein Text durch die Bereinigung leer, gilt die Datei als ungültig.
 
-**Wirksame Ampel** = die schlechtere aus Vorprüfung und Sitzung. **`annehmen_erlaubt`** = wirksame Ampel ≠ `rot` **und** `ergebnis == fertig` **und** Datei gültig.
+**Wirksame Ampel** = die schlechtere aus Vorprüfung und Sitzung; bei jedem `ergebnis` außer `fertig` mindestens `gelb` (1.1, N-2). **`annehmen_erlaubt`** = wirksame Ampel ≠ `rot` **und** `ergebnis == fertig` **und** Datei gültig.
 
 ## 7. MQTT
 
@@ -216,7 +223,7 @@ ACL: keine Änderung (Bridge liest `herdr/cmd/#` und schreibt `herdr/state|event
 
 ### 7.5 Audit
 
-Neu: `briefing_received`, `briefing_rejected`, `vorpruefung_done` (id, ampel, Anzahl je Stufe), `session_started`, `session_done` (ergebnis, ampel), `session_timeout`, `session_closed`, `session_failed`, `briefing_decided`. **Nie** Briefing-Inhalt, Push-Text oder Befunde im Audit.
+Neu: `briefing_received`, `briefing_rejected`, `vorpruefung_done` (id, ampel, Anzahl je Stufe), `session_started`, `session_done` (ergebnis, ampel), `session_timeout`, `session_closed`, `session_failed`, `session_skipped` (id, Codes), `briefing_decided`. **Nie** Briefing-Inhalt, Push-Text oder Befunde im Audit.
 
 ## 8. Register `projects.yaml` v0 (P2: Bridge liest nur)
 
