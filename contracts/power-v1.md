@@ -1,6 +1,6 @@
 # Vertrag power-v1: Bereitschaft von PC und lokaler KI (HA ↔ Bridge)
 
-Version 1.1 · Stand: 03.11.2026 · Projekt `briefing-workflow`, Phase 1 · Grundlage: Briefing D15/D7 neu, Ä1–Ä3 (`workflow/projects/briefing-workflow/briefing-aenderungen.md`, freigegeben 03.11.2026) · Änderungen nur durch den Koordinator, versioniert
+Version 1.2 · Stand: 03.11.2026 · Projekt `briefing-workflow`, Phase 1 · Grundlage: Briefing D15/D7 neu, Ä1–Ä3 (`workflow/projects/briefing-workflow/briefing-aenderungen.md`, freigegeben 03.11.2026) · Änderungen nur durch den Koordinator, versioniert
 
 Ergänzt `contracts/mqtt-v1.md` (Verbindung, Verfügbarkeit, Discovery-Regeln gelten unverändert) und `contracts/cmd.schema.json` (neue Aktion `power_hold`).
 
@@ -71,7 +71,7 @@ Mindestens ein Grund → `wach_halten` mit allen zutreffenden Gründen. Keiner �
 | `status` | `wach_regel` (Regel `wach_halten`) · `aktiv` (Regel erlaubt, aber Blocker) · `leerlauf` · `standby_angekuendigt` · `standby` (unmittelbar vor dem Einschlafen) · `aus` (Funktion abgeschaltet, `power.enabled: false`) · `unbekannt` |
 | `leerlauf_s` | Sekunden seit dem letzten Blocker (§5); `null` bei `wach_regel`/`aus`/`unbekannt` |
 | `standby_um` | ISO-Zeit, nur bei `standby_angekuendigt` |
-| `blocker` | Liste aus `eingabe`, `agent:<n>` (Anzahl working/blocked), `freigabe_offen`, `ki_anfrage`, `hold`; reserviert (noch nicht liefern): `koordinator`, `fortsetzung` |
+| `blocker` | Liste aus `eingabe`, `agent:<n>` (Anzahl working/blocked; `agent:unbekannt`, wenn Herdr nicht abgeglichen ist), `freigabe_offen`, `ki_anfrage`, `hold`; reserviert (noch nicht liefern): `koordinator`, `fortsetzung` |
 | `regel` | `ok` · `fehlt` · `ungueltig` |
 | `hold_bis` | ISO-Zeit oder `null` |
 | `selbstpruefung.*` | `ok` · `warnung` · `unbekannt` (§8) |
@@ -136,3 +136,4 @@ Beim Bridge-Start: Systemlaufzeit < 10 min **und** Sitzung nicht gesperrt (WTS-S
 - 1.1 (03.11.2026): §3.1 Form ohne YAML (Tobias: A3) – Regel als JSON-Zustand, Hinweise als drei Anzeige-Sensoren; Veröffentlichung nur noch auf Zustandsänderung; neuer Grund `unlesbar` (§3), Feld `ki_braucht_pc` nur im HA-Zustand, nicht in der MQTT-Nutzlast.
 
 - 1.0 (03.11.2026): erste Fassung.
+- 1.2 (03.11.2026): Blocker `agent:unbekannt` (Herdr weg) aufgenommen; Sperre §9 nur bei `power.enabled: true` (Bridge-Übergabe P1, bestätigt).
