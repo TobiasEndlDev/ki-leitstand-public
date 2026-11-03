@@ -39,7 +39,7 @@ Quelle: `workflow.downloads` (Standard `%USERPROFILE%\Downloads`), **nur oberste
 1a. **Grenze (1.1, M-2):** höchstens 5 Übernahmen je rollender Stunde und 20 je Tag (UTC) sowie höchstens 3 Einträge im Status `warteschlange`. Darüber: wie Punkt 4 ablehnen, Grund `limit`. Abgelehnte Dateien zählen nicht.
 2. **Stabil:** Größe in zwei Abgleichen im Abstand ≥ 5 s gleich und Datei nicht gesperrt. Sonst später erneut.
 3. **Prüfen:** kein Reparse-Point; ≤ 200 KB (gelesen höchstens 200 KB + 1 Byte); gültiges UTF-8 (BOM erlaubt); erste Zeile `---`, Kopf endet mit einer Zeile `---` innerhalb der ersten 8 KB; Kopf ist YAML mit `briefing: 1` und `id` nach `^[a-z0-9][a-z0-9-]{0,39}$`.
-4. **Abgelehnt** (Punkt 3 verletzt): Datei nach `eingang\.abgelehnt\<ts>-<name>` verschieben, Audit `briefing_rejected` mit Grund (`gross`, `link`, `utf8`, `kopf`, `version`, `id`, `limit`), Ereignis `workflow_notice` (§7.3, `art: eingang_abgelehnt`). Kein Projektordner.
+4. **Abgelehnt** (Punkt 3 verletzt, Grenze 1a, oder 1.1: dieselbe Datei – gleiche id und SHA-256 – während Status `warteschlange` oder `zur_entscheidung` → `duplikat`, ohne `verworfen`, ohne neuen Lauf, zählt nicht zur Grenze): Datei nach `eingang\.abgelehnt\<ts>-<name>` verschieben, Audit `briefing_rejected` mit Grund (`gross`, `link`, `utf8`, `kopf`, `version`, `id`, `limit`, `duplikat`), Ereignis `workflow_notice` (§7.3, `art: eingang_abgelehnt`). Kein Projektordner.
 5. **Übernommen:** Datei nach `eingang\<ts>-<name>` verschieben (Archiv) und nach `projects\<id>\briefing.md` kopieren. SHA-256 merken. Audit `briefing_received` (id, Größe, Hash; kein Inhalt).
 6. **Projekt existiert schon:**
    - Status `angenommen` oder Register kennt die id → nicht übernehmen, verschieben nach `.abgelehnt\`, Grund `id_vergeben`.
@@ -265,6 +265,7 @@ workflow:
 ```
 
 Installationsskript `tools/workflow/install-workflow.ps1` (Werkzeug-Entwickler, `-WhatIf`): legt die Ordner aus §2 an, kopiert `workflow/prompts/briefing_neu.md` und `workflow/briefing-checkliste.md` nach `%APPDATA%\herdr-ha-bridge\workflow\`, schreibt `config\annahme-settings.json` aus der Vorlage (mit dem echten Pfad), legt `projects.yaml` und `config\workflow.yaml` aus Vorlagen an, **nur wenn sie fehlen**. Keine Adminrechte, keine Aufgabenplanung.
+**Einmalig (1.1, Abnahme P2):** Claude Code muss dem Ordner `<WORKFLOW_ROOT>\projects` vertrauen (Unterordner erben das Vertrauen). Tobias startet dazu einmal `claude` in diesem Ordner und bestätigt „Yes, I trust this folder“. Fehlt das Vertrauen, bricht die Bridge den Start sofort mit `ordner_nicht_vertraut` ab und meldet es (`workflow_notice` `art: fehler`).
 
 Der Werkzeug-Entwickler prüft an Claude Code 2.1.292 (Doku und ein kurzer Testlauf mit `claude -p` in einem Wegwerf-Ordner): `--tools`, `--strict-mcp-config`, `--settings`, `dontAsk`, die Umgebungsvariable für claude.ai-Connectoren und `--remote-control <name>`. Weicht etwas ab, meldet er es (Fragen-Datei); der Koordinator versioniert §5.2/§5.3.
 
