@@ -171,8 +171,7 @@ public static partial class SessionDone
         for (var i = 0; i < text.Length; i++)
         {
             var width = char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? 2 : 1;
-            var cp = width == 2 ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
-            if (!PreCheck.IsInvisible(cp) && !(width == 1 && char.IsControl(text[i])))
+            if (!PreCheck.IsInvisibleAt(text, i) && !(width == 1 && char.IsControl(text[i])))
             {
                 sb.Append(text, i, width);
             }

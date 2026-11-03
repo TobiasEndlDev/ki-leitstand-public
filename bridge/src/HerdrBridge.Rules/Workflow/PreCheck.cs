@@ -814,16 +814,13 @@ public static partial class PreCheck
         {
             for (var i = 0; i < line.Length; i++)
             {
-                var cp = char.ConvertToUtf32(line, i);
-                if (char.IsHighSurrogate(line[i]))
-                {
-                    i++;
-                }
-
-                if (IsInvisible(cp))
+                var width = char.IsHighSurrogate(line[i]) ? 2 : 1;
+                if (IsInvisibleAt(line, i))
                 {
                     return true;
                 }
+
+                i += width - 1;
             }
 
             return false;
@@ -996,8 +993,49 @@ public static partial class PreCheck
     /// <summary>§4.2 <c>C_unsichtbar</c>. Die BOM am Anfang entfernt <see cref="SplitLines"/> vorher.</summary>
     public static bool IsInvisible(int cp) =>
         cp is 0x00AD or 0x034F or 0x180E or >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064
-            or >= 0x2066 and <= 0x2069 or 0x3164 or >= 0xFE00 and <= 0xFE0F or 0xFEFF or 0xFFA0 or >= 0xE0000 and <= 0xE007F
+            or >= 0x2066 and <= 0x2069 or 0x3164 or >= 0xFE00 and <= 0xFE0F or 0xFEFF or 0xFFA0 or >= 0xE0000 and <= 0xE007F or >= 0xE0100 and <= 0xE01EF
             || (cp is >= 0 and <= 0x10FFFF && !(cp is >= 0xD800 and <= 0xDFFF) && Rune.GetUnicodeCategory(new Rune(cp)) == UnicodeCategory.Format);
+
+    /// <summary>U+FE00–FE0F und U+E0100–E01EF.</summary>
+    public static bool IsVariationSelector(int cp) => cp is >= 0xFE00 and <= 0xFE0F or >= 0xE0100 and <= 0xE01EF;
+
+    /// <summary>
+    /// <see cref="IsInvisible"/> an Position <paramref name="index"/>, aber mit der Ausnahme aus §4.2: ein <b>einzelner</b>
+    /// Variationsselektor direkt nach einem Nicht-ASCII-Zeichen (z. B. „⚠️“) ist erlaubt; Folgen oder Selektoren nach ASCII nicht.
+    /// </summary>
+    public static bool IsInvisibleAt(string text, int index)
+    {
+        if (index < 0 || index >= text.Length || char.IsLowSurrogate(text[index]))
+        {
+            return false;
+        }
+
+        var cp = char.ConvertToUtf32(text, index);
+        if (!IsInvisible(cp))
+        {
+            return false;
+        }
+
+        if (!IsVariationSelector(cp) || index == 0)
+        {
+            return true;
+        }
+
+        var width = cp > 0xFFFF ? 2 : 1;
+        if (index + width < text.Length && IsVariationSelector(char.ConvertToUtf32(text, index + width)))
+        {
+            return true; // Folge von Selektoren
+        }
+
+        var prev = index - 1;
+        if (char.IsLowSurrogate(text[prev]) && prev > 0)
+        {
+            prev--;
+        }
+
+        var before = char.ConvertToUtf32(text, prev);
+        return before < 0x80 || IsVariationSelector(before);
+    }
 
     private static bool HasForbiddenIp(string line)
     {

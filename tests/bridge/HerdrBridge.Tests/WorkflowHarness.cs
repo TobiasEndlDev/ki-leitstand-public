@@ -174,8 +174,7 @@ internal sealed class WorkflowHarness : IAsyncDisposable
     public static string Briefing(string id, Func<string, string>? edit = null)
     {
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workflow", "briefing-workflow.md"))
-            .Replace("\r\n", "\n", StringComparison.Ordinal).Replace("id: briefing-workflow", "id: " + id, StringComparison.Ordinal)
-            .Replace(((char)0xFE0F).ToString(), "", StringComparison.Ordinal); // workflow-v1 1.1: U+FE0F gilt als unsichtbar; Emoji-Varianten in der Fixture entfernt
+            .Replace("\r\n", "\n", StringComparison.Ordinal).Replace("id: briefing-workflow", "id: " + id, StringComparison.Ordinal);
         return edit is null ? text : edit(text);
     }
 

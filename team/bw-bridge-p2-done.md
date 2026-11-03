@@ -61,3 +61,7 @@ Umgesetzt:
 2. **Flags `--remote-control=<name>` / `--tools=…`:** nicht umgesetzt. §5.2 schreibt die Leerzeichen-Form vor. Mit dem neuen id-Muster kann der Wert nicht mehr mit `-` beginnen (N-3), das Risiko ist damit entschärft. Soll die `=`-Form gelten, muss der Vertrag §5.2 (und der Werkzeug-Teil) sie nennen.
 
 Tests: Rules 186, Bridge 923, grün. Der `Rules/`-Diff (PreCheck, SessionDone, WorkflowPolicy) braucht weiter Tobias' Freigabe.
+
+## Nachtrag Runde 3: Variationsselektor (workflow-v1, main 941b71d)
+
+`C_unsichtbar`: U+FE00–FE0F und U+E0100–E01EF sind nur als **einzelner** Selektor direkt nach einem Nicht-ASCII-Zeichen erlaubt (`PreCheck.IsInvisibleAt`); Folgen, Selektor nach ASCII oder am Zeilenanfang bleiben `fehler`. `SessionDone.Clean` lässt den erlaubten Selektor stehen und entfernt den Rest. Das Vorab-Entfernen von U+FE0F in den Fixture-Tests ist raus: `briefing-workflow` läuft unverändert ohne `C_unsichtbar` durch. Flags bleiben in der Leerzeichen-Form. Tests: Rules 199, Bridge 923, grün. `Rules/`-Diff weiter freigabepflichtig.

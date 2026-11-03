@@ -639,11 +639,10 @@ public sealed class WorkflowPreCheckDataTests
     [Fact]
     public void Briefing_workflow_hat_keine_Fehler_und_keine_starke_Injection()
     {
-        // U+FE0F (Emoji-Variante, z. B. in "⚠️") zählt nach 1.1 als unsichtbar (C_unsichtbar); hier entfernt, Frage an den Koordinator in der Übergabe.
-        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workflow", "briefing-workflow.md")).Replace(((char)0xFE0F).ToString(), "", StringComparison.Ordinal);
+        var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workflow", "briefing-workflow.md"));
         var r = Run(text);
         Assert.DoesNotContain(r.Punkte, p => p.Stufe == "fehler");
-        Assert.DoesNotContain(r.Punkte, p => p.Code == "C_injection");
+        Assert.DoesNotContain(r.Punkte, p => p.Code is "C_injection" or "C_unsichtbar");
     }
 
     public sealed class DatenFactAttribute : FactAttribute
