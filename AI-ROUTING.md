@@ -53,6 +53,6 @@ Mischt sich etwas, gilt die strengste Klasse. Ein Log mit einem Token darin ist 
 
 | ID | Projekt | Erlaubt | Weiterhin verboten | Gültig bis |
 |---|---|---|---|---|
-| A-1 (03.11.2026) | Haushaltsbuch-App (`<PROJEKTE>\Haushaltsbuch`), Angleichung an die bisher genutzte App | Bildschirmfotos und UI-Dumps (adb) der Alt-App und der neuen App **mit echten Finanzdaten**, nur an die Claude-Sitzungen dieses Projekts | echte Daten im GitHub-Repo (Ablage nur in nicht versioniertem `local/`), in Push-Texten, HA-Sensoren, Leitstand oder Logs außerhalb des Projekts; Weitergabe an andere Dienste; Secrets, Kontozugänge, Backup-Dateien in Prompts | Abschluss der Angleichungs-Phasen; danach gilt §1 wieder |
+| A-1 (03.11.2026) | Haushaltsbuch-App (`<PROJEKTE>\Haushaltsbuch`), Angleichung an die bisher genutzte App | Bildschirmfotos und UI-Dumps (adb) der Alt-App und der neuen App **mit echten Finanzdaten**, nur an die Claude-Sitzungen dieses Projekts | echte Daten im GitHub-Repo (Ablage nur in nicht versioniertem `local/`), in Push-Texten, HA-Sensoren, Leitstand oder Logs außerhalb des Projekts; Weitergabe an andere Dienste; Secrets, Kontozugänge, Backup-Dateien in Prompts | Abschluss der Angleichungs-Phasen, spätestens 31.03.2027; danach gilt §1 wieder. Technisch: `ki-workflow\config\ausnahmen.yaml` (workflow-v1 §9a) |
 
 Ein Briefing unter einer Ausnahme deklariert ehrlich `data.class: rot` und `route: cloud` und nennt die Ausnahme-ID. Die Vorprüfung meldet `C_rot_cloud` (rot); Tobias nimmt von Hand an.
