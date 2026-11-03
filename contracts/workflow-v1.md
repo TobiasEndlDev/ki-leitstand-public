@@ -36,10 +36,10 @@ Feste Dateien der Bridge (außerhalb jedes Agenten-Arbeitsordners, wie `jobs.yam
 
 Quelle: `workflow.downloads` (Standard `%USERPROFILE%\Downloads`), **nur oberste Ebene**. Dateisystem-Ereignis plus Abgleich alle 30 s.
 
-1. **Name:** `^briefing-[a-z0-9][a-z0-9-]{0,39}\.md$` (Groß/Klein egal). Andere Dateien werden nicht angefasst, nicht gelesen, nicht protokolliert.
+1. **Name:** `^briefing-[a-z][a-z0-9-]{0,25}\.md$` (1.2: herdr-Agentenname `<id>-koord` ≤ 32 Zeichen, Buchstabe am Anfang) (Groß/Klein egal). Andere Dateien werden nicht angefasst, nicht gelesen, nicht protokolliert.
 1a. **Grenze (1.1, M-2):** höchstens 5 Übernahmen je rollender Stunde und 20 je Tag (UTC) sowie höchstens 3 Einträge im Status `warteschlange`. Darüber: wie Punkt 4 ablehnen, Grund `limit`. Abgelehnte Dateien zählen nicht.
 2. **Stabil:** Größe in zwei Abgleichen im Abstand ≥ 5 s gleich und Datei nicht gesperrt. Sonst später erneut.
-3. **Prüfen:** kein Reparse-Point; ≤ 200 KB (gelesen höchstens 200 KB + 1 Byte); gültiges UTF-8 (BOM erlaubt); erste Zeile `---`, Kopf endet mit einer Zeile `---` innerhalb der ersten 8 KB; Kopf ist YAML mit `briefing: 1` und `id` nach `^[a-z0-9][a-z0-9-]{0,39}$`.
+3. **Prüfen:** kein Reparse-Point; ≤ 200 KB (gelesen höchstens 200 KB + 1 Byte); gültiges UTF-8 (BOM erlaubt); erste Zeile `---`, Kopf endet mit einer Zeile `---` innerhalb der ersten 8 KB; Kopf ist YAML mit `briefing: 1` und `id` nach `^[a-z][a-z0-9-]{0,25}$`.
 4. **Abgelehnt** (Punkt 3 verletzt, Grenze 1a, oder 1.1: dieselbe Datei – gleiche id und SHA-256 – während Status `warteschlange` oder `zur_entscheidung` → `duplikat`, ohne `verworfen`, ohne neuen Lauf, zählt nicht zur Grenze): Datei nach `eingang\.abgelehnt\<ts>-<name>` verschieben, Audit `briefing_rejected` mit Grund (`gross`, `link`, `utf8`, `kopf`, `version`, `id`, `limit`, `duplikat`), Ereignis `workflow_notice` (§7.3, `art: eingang_abgelehnt`). Kein Projektordner.
 5. **Übernommen:** Datei nach `eingang\<ts>-<name>` verschieben (Archiv) und nach `projects\<id>\briefing.md` kopieren. SHA-256 merken. Audit `briefing_received` (id, Größe, Hash; kein Inhalt).
 6. **Projekt existiert schon:**
@@ -73,7 +73,7 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 |---|---|---|
 | `A_kopf` | Kopf lesbares YAML, `briefing: 1` | fehler |
 | `A_pflichtfeld` | alle Felder der Vorlage v1 vorhanden (`briefing, id, title, created, repo, workspace, data.class, data.route, budget.total_pct, budget.models, capabilities.{ha,internet,ports,secrets,admin_steps,hardware,external_services}, tobias_tasks, approvals, abort_if`), Aufzählungswerte gültig (`data.class` grün/gelb/rot, `route` cloud/local/gemischt, `ha` none/read/write, `internet` none/research/runtime), Listen sind Listen | fehler |
-| `A_id` | `id`, `repo`, `workspace` nach `^[a-z0-9][a-z0-9-]{0,39}$` | fehler |
+| `A_id` | `id` nach `^[a-z][a-z0-9-]{0,25}$` (1.2); `repo`, `workspace` nach `^[a-z0-9][a-z0-9-]{0,39}$` | fehler |
 | `A_abschnitt` | Überschriften `## 1.` bis `## 9.` (Zeilenanfang, je genau einmal) | fehler |
 | `A_phase` | in Abschnitt 6 mindestens zwei `### Phase N`; jede enthält `Abnahme` und eine Budgetangabe `**Budget:** <n> %` | fehler |
 | `A_phase0` | `### Phase 0` vorhanden und ihr Text enthält „nur lesen“ oder „Bestandsaufnahme“ | hinweis |
