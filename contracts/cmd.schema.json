@@ -2,12 +2,12 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://ki-leitstand.invalid/contracts/cmd.schema.json",
   "title": "herdr-ha-bridge Kommandos (HA -> Bridge), Vertrag v1",
-  "description": "v1.0 (Phase 4, freigegeben 28.10.2026). Topic: herdr/cmd/<action>. Das Feld action muss zum Topic passen. Allowlist: genau die fünf Aktionen unten; alles andere lehnt die Bridge ab (unknown_action) und schreibt es ins Audit. leitstand_ask ist ab Phase 4 im Schema, wird aber bis Phase 5 mit not_enabled abgelehnt.",
+  "description": "v1.1 (03.11.2026, briefing-workflow P1: power_hold nach contracts/power-v1.md §7; v1.0 Phase 4, 28.10.2026). Topic: herdr/cmd/<action>. Das Feld action muss zum Topic passen. Allowlist: genau die sechs Aktionen unten; alles andere lehnt die Bridge ab (unknown_action) und schreibt es ins Audit. leitstand_ask ist ab Phase 4 im Schema, wird aber bis Phase 5 mit not_enabled abgelehnt.",
   "type": "object",
   "required": ["v", "action", "request_id", "ts"],
   "properties": {
     "v": { "const": 1 },
-    "action": { "enum": ["approval", "agent_stop", "job_run", "leitstand_ask", "local_ai_mode"] },
+    "action": { "enum": ["approval", "agent_stop", "job_run", "leitstand_ask", "local_ai_mode", "power_hold"] },
     "request_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9_-]{8,64}$",
@@ -76,6 +76,15 @@
         "mode": { "enum": ["aus", "bereit"] }
       },
       "required": ["mode"],
+      "additionalProperties": false,
+      "patternProperties": { "^(v|action|request_id|ts)$": {} }
+    },
+    {
+      "properties": {
+        "action": { "const": "power_hold" },
+        "minutes": { "enum": [0, 30, 60, 120], "description": "Standby-Halt (power-v1 §7). 0 hebt den Halt auf." }
+      },
+      "required": ["minutes"],
       "additionalProperties": false,
       "patternProperties": { "^(v|action|request_id|ts)$": {} }
     }
