@@ -151,6 +151,56 @@ public sealed class AusnahmenTests
         Assert.Contains(r.Punkte, p => p.Code == "A_kopf" && p.Stufe == "fehler");
     }
 
+    [Theory]
+    [InlineData("? - ")]
+    [InlineData("- ? ")]
+    public void VerschachtelteIndikatoren_1900Ebenen_OhneAbsturz(string einheit)
+    {
+        var tief = string.Concat(Enumerable.Repeat(einheit, 1900)); // 7,6 KB
+        Assert.False(AusnahmenSet.Parse("v: 1\nausnahmen:\n" + tief).Valid);
+        var r = PreCheck.Run(new PreCheckInput("---\nbriefing: 1\nid: demo\nx: " + tief + "\n---\n", ProjectRegister.Empty, [], _ => false, Now, "x"));
+        Assert.Contains(r.Punkte, p => p.Code == "A_kopf" && p.Stufe == "fehler");
+        Assert.Null(ProjectRegister.Parse("v: 0\nprojekte:\n" + tief));
+    }
+
+    [Fact]
+    public void KommentarUndAnfuehrungszeichen_SenkenDenZaehlerNicht()
+    {
+        // ']' im Kommentar: früher sank der Zähler, die Datei kam durch den Filter
+        var kommentar = string.Concat(Enumerable.Repeat("[ # ]]]]\n", 4000));
+        Assert.True(YamlGuard.IsTooDeep("projekte: " + kommentar));
+        Assert.Null(ProjectRegister.Parse("v: 0\nprojekte: " + kommentar));
+        var text = string.Concat(Enumerable.Repeat("[ \"]]]]\"\n", 4000));
+        Assert.True(YamlGuard.IsTooDeep("projekte: " + text));
+        Assert.False(YamlGuard.IsTooDeep("a: \"[[[[[[\"\nb: 'x ] y'\nc: don't [x]\n# [[[[\n"));
+    }
+
+    [Fact]
+    public void Run_FuehrtTiefesYamlAufGrossemStackAus_AusnahmenKommenDurch()
+    {
+        // Der Frühfilter sieht nur den harmlosen Text; die tiefe Struktur parst erst der Delegate (trägt allein der große Stack).
+        var tief = string.Concat(Enumerable.Repeat("? - ", 1900));
+        var ex = Record.Exception(() => YamlGuard.Run(" ", () =>
+        {
+            new YamlDotNet.RepresentationModel.YamlStream().Load(new StringReader(tief));
+            return 1;
+        }));
+        Assert.True(ex is null or YamlDotNet.Core.YamlException, ex?.ToString());
+        Assert.Throws<InvalidOperationException>(() => YamlGuard.Run<int>(" ", () => throw new InvalidOperationException("x")));
+        Assert.Equal(7, YamlGuard.Run(" ", () => 7));
+    }
+
+    [Fact]
+    public void Ueber64KB_IstFuerAlleParserUngueltig()
+    {
+        var gross = "# " + new string('x', 70 * 1024) + "\n";
+        Assert.Null(ProjectRegister.Parse("v: 0\n" + gross));
+        WorkflowSettings.Parse("v: 1\n" + gross, out var valid);
+        Assert.False(valid);
+        Assert.False(AusnahmenSet.Parse("v: 1\n" + gross).Valid);
+        Assert.NotNull(ProjectRegister.Parse("v: 0\n# " + new string('x', 1000) + "\n"));
+    }
+
     [Fact]
     public void FlachesYamlBleibtErlaubt()
     {

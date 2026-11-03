@@ -32,7 +32,7 @@ public static class PreCheckCli
         {
             try
             {
-                register = ProjectRegister.Parse(await File.ReadAllTextAsync(registerFile, Encoding.UTF8).ConfigureAwait(false));
+                register = ProjectRegister.Parse(YamlFile.ReadAllText(registerFile));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {

@@ -123,6 +123,37 @@ public sealed class AusnahmenReaderTests : IDisposable
         Assert.False(Read(p).Valid); // <= 8 KB, sonst greift die Größenprüfung; hier zählt die Tiefe
     }
 
+    [Theory]
+    [InlineData("? - ")]
+    [InlineData("- ? ")]
+    public void VerschachtelteIndikatoren_1900Ebenen_Ungueltig_OhneAbsturz(string einheit)
+    {
+        var p = Path.Combine(_dir, "a.yaml");
+        File.WriteAllText(p, "v: 1\nausnahmen:\n" + string.Concat(Enumerable.Repeat(einheit, 1900)));
+        Assert.False(Read(p).Valid);
+    }
+
+    [Fact]
+    public void YamlFile_Ueber64KB_IstEinIOFehler_MitKlarerMeldung()
+    {
+        var p = Path.Combine(_dir, "bridge.yaml");
+        File.WriteAllText(p, "# " + new string('x', 70 * 1024));
+        var ex = Assert.Throws<YamlFileTooLargeException>(() => YamlFile.ReadAllText(p));
+        Assert.IsAssignableFrom<IOException>(ex);
+        Assert.Equal("bridge.yaml ist größer als 64 KB", ex.Message);
+        Assert.Throws<YamlFileTooLargeException>(() => HerdrBridge.Config.BridgeConfig.Load(p));
+        File.WriteAllText(p, "# klein\n");
+        Assert.Equal("# klein\n", YamlFile.ReadAllText(p));
+    }
+
+    [Fact]
+    public void Kommentar_Variante_4000_Ebenen_in_projects_yaml_ohne_Absturz()
+    {
+        var p = Path.Combine(_dir, "projects.yaml");
+        File.WriteAllText(p, "v: 0\nprojekte: " + string.Concat(Enumerable.Repeat("[ # ]]]]\n", 4000)));
+        Assert.Null(ProjectRegister.Parse(YamlFile.ReadAllText(p)));
+    }
+
     [Fact]
     public async Task Cli_MitUndOhneAusnahmenDatei()
     {
