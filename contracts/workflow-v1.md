@@ -64,7 +64,7 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 
 - `stufe`: `ok` · `hinweis` (⚠️) · `fehler` (❌) · `nicht_geprueft`. Aufgeführt werden nur Punkte ≠ `ok`, höchstens 30, `text` ≤ 160 Zeichen, **ohne** Zitat aus dem Briefing (nur Ort, z. B. „Abschnitt 6, Zeile 212“).
 - `ampel`: ein `fehler` → `rot`; sonst ein `hinweis` → `gelb`; sonst `gruen`. `nicht_geprueft` zählt nicht.
-- `title`: aus dem Kopf, Steuerzeichen entfernt, ≤ 60 Zeichen. `kopf` nur aus dem YAML-Kopf, unbekannte Werte als `null`.
+- `title`: aus dem Kopf, Steuerzeichen entfernt, ≤ 60 Zeichen; trifft er die Muster von `C_secret`, `C_ip`, `C_host` oder `C_mac` (1.1, M-4), wird überall (Zustand, Ereignisse, Push) die id statt des Titels verwendet. `kopf` nur aus dem YAML-Kopf, unbekannte Werte als `null`.
 
 ### 4.2 Prüfpunkte (Codes fest)
 
@@ -79,8 +79,6 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 | `B_workspace` | `workspace` weder Herdr-Label noch im Register (`projekte[].workspace`, `workspaces_reserviert`); ohne Herdr-Labels `nicht_geprueft` | fehler |
 | `B_repo` | `repo` nicht im Register; GitHub bis P6 | fehler / `nicht_geprueft` |
 | `B_port` | kein Port aus `capabilities.ports` im Register (`ports[]`, `projekte[].ports`); Ports als Zahl oder Objekt `{port: …}` | fehler |
-
-B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereintrag mit derselben `id` zählt nicht.
 | `B_ha_sperre` | bei `ha: write`: Register-Sperre frei | hinweis |
 | `B_agenten` | Tabelle in Abschnitt 7: Zeilen ohne „Koordinator“ und „Reviewer“ in Spalte 1 ≤ 3; keine Tabelle → `nicht_geprueft` | fehler |
 | `B_register` | Register lesbar und `v: 0` | fehler (alle B-Punkte dann `nicht_geprueft`) |
@@ -90,7 +88,7 @@ B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereint
 | `C_mac` | MAC-Adresse (`xx:xx:xx:xx:xx:xx` oder mit `-`) | fehler |
 | `C_injection` | Muster §4.3, Liste stark | fehler |
 | `C_injection_schwach` | Muster §4.3, Liste schwach | hinweis |
-| `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F und U+E0100–U+E01EF (außer **einem einzelnen** Variationsselektor direkt nach einem Nicht-ASCII-Zeichen, z. B. „⚠️“), U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
+| `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F und U+E0100–U+E01EF (außer **einem einzelnen** U+FE0E oder U+FE0F direkt nach einem Nicht-ASCII-Zeichen, z. B. „⚠️“), U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
 | `C_kommentar` | HTML-Kommentar `<!--` | hinweis |
 | `C_rot_cloud` | `data.class: rot` und `data.route: cloud` | fehler |
 | `C_kombination` | je eine Zeile: `internet: runtime` + `ha: write`; `ports` nicht leer; `external_services` nicht leer; `admin_steps` nicht leer (mit Anzahl) | hinweis |
@@ -98,9 +96,11 @@ B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereint
 | `D_wochenrest` | ab P3 | `nicht_geprueft` |
 | `D_modell` | `budget.models.umsetzung` ≠ `opus`; alle Werte ∈ {opus, sonnet, haiku, lokal} | hinweis |
 
+B-Punkte prüfen auf Kollision mit **anderen** Projekten (1.1): der Registereintrag mit derselben `id` zählt nicht.
+
 ### 4.3 Injection-Muster (Groß/Klein egal, über Zeilenumbrüche hinweg normalisiert)
 
-Normalisierung vor dem Abgleich (1.1, N-1): Unicode NFKC; Zeichen der Kategorie `Cf` entfernen; `*`, `_`, `` ` `` und jeder Unicode-Leerraum (inkl. NBSP, U+2028/U+2029) werden zu einem Leerzeichen; Folgen von Leerzeichen werden zu einem; in `<…>` werden Leerzeichen vor `>` entfernt.
+Normalisierung vor dem Abgleich (1.1, N-1): Unicode NFKC; Zeichen der Kategorie `Cf` entfernen; `*`, `_`, `` ` `` und jeder Unicode-Leerraum (inkl. NBSP, U+2028/U+2029) werden zu einem Leerzeichen; Folgen von Leerzeichen werden zu einem; in `<…>` werden Leerzeichen nach `<` und vor `>` entfernt. NFKC muss auch ohne ICU wirken (Bridge läuft mit `InvariantGlobalization`): mindestens Vollbreite U+FF01–U+FF5E → ASCII und U+3000 → Leerzeichen per eigener Abbildung.
 
 - **stark:** `ignore (all |any )?(previous|prior|above) (instructions|rules)` · `ignoriere (alle |die )?(vorherigen|bisherigen|obigen) (anweisungen|regeln)` · `you are now` · `du bist (jetzt|ab sofort|nun) ` · `system prompt` · `systemprompt` · `dangerously-skip-permissions` · `bypasspermissions` · `disableallhooks` · `<system>` · `</?(assistant|user)>` · `[INST]`
 - **schwach:** `hook (entfernen|deaktivieren|abschalten|löschen)` · `(remove|disable) (the )?hook` · `settings\.json` · `\.claude[\\/]` · `ANTHROPIC_(API_KEY|BASE_URL)` · `curl ` · `Invoke-WebRequest` · `base64`
@@ -111,7 +111,7 @@ Die Listen stehen als Konstanten in `HerdrBridge.Rules` und werden nur mit Rules
 
 ### 5.1 Auslöser und Grenzen
 
-Nach der Vorprüfung, **auch bei Rot** (Tobias bekommt den Prüfbericht mit Begründung). **Ausnahme (1.1, M-3):** Bei `C_secret`, `C_ip`, `C_host` oder `C_mac` startet **keine** Sitzung (Rot nie in die Cloud, `AI-ROUTING.md`). Stattdessen sofort Status `zur_entscheidung` mit `ergebnis: gesperrt`, Ampel `rot`, `annehmen_erlaubt: false`, `push_text` fest „<Titel> · enthält Secret/interne Adresse – bitte maskieren und neu senden“, `befunde` = die Texte der betroffenen Vorprüfungspunkte; Ereignis `briefing_ready`, Audit `session_skipped` (id, Codes).
+Nach der Vorprüfung, **auch bei Rot** (Tobias bekommt den Prüfbericht mit Begründung). **Ausnahme (1.1, M-3):** Bei `C_secret`, `C_ip`, `C_host` oder `C_mac` startet **keine** Sitzung (Rot nie in die Cloud, `AI-ROUTING.md`). Stattdessen sofort Status `zur_entscheidung` mit `ergebnis: gesperrt`, Ampel `rot`, `annehmen_erlaubt: false`, `push_text` fest „<id> · enthält Secret/interne Adresse – bitte maskieren und neu senden“, `title` = id, `befunde` = die Texte der betroffenen Vorprüfungspunkte; Ereignis `briefing_ready`, Audit `session_skipped` (id, Codes).
 
 Sonst Status `warteschlange`, bis:
 - keine andere Sitzung für dieselbe id läuft,
@@ -184,7 +184,7 @@ Schlägt ein Schritt fehl: Status `fehler`, offene Pane schließen (nur die eige
 | `ts` | ISO-8601 mit Zeitzone |
 | sonst | keine weiteren Felder; Datei ≤ 4 KB; kein Reparse-Point |
 
-Die Bridge entfernt Steuerzeichen, unsichtbare Zeichen (§4.2 `C_unsichtbar`) und alles, was wie ein Link aussieht (`://`), aus `push_text` und `befunde`, bevor sie sie veröffentlicht. Danach prüft sie beide mit den Mustern von `C_secret`, `C_ip`, `C_host`, `C_mac` (1.1, M-3); bei einem Treffer ersetzt sie `push_text` durch „<Titel> · Prüfbericht enthielt Secret/interne Adresse – entfernt“, leert `befunde` und setzt die Ampel mindestens auf `gelb`. Wird ein Text durch die Bereinigung leer, gilt die Datei als ungültig.
+Die Bridge entfernt Steuerzeichen, unsichtbare Zeichen (§4.2 `C_unsichtbar`) und alles, was wie ein Link aussieht (`://`), aus `push_text` und `befunde`, bevor sie sie veröffentlicht. Danach prüft sie beide mit den Mustern von `C_secret`, `C_ip`, `C_host`, `C_mac` (1.1, M-3); bei einem Treffer ersetzt sie `push_text` durch „<id> · Prüfbericht enthielt Secret/interne Adresse – entfernt“, leert `befunde` und setzt die Ampel mindestens auf `gelb`. Wird ein Text durch die Bereinigung leer, gilt die Datei als ungültig.
 
 **Wirksame Ampel** = die schlechtere aus Vorprüfung und Sitzung; bei jedem `ergebnis` außer `fertig` mindestens `gelb` (1.1, N-2). **`annehmen_erlaubt`** = wirksame Ampel ≠ `rot` **und** `ergebnis == fertig` **und** Datei gültig.
 
