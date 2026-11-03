@@ -77,7 +77,7 @@ public sealed class WorkflowRound4Tests
         Directory.Delete(h.ProjectDir("demo"), recursive: true);
         Cmd($"mklink /J \"{h.ProjectDir("demo")}\" \"{elsewhere}\"");
 
-        await h.DropAsync("briefing-demo.md", WorkflowHarness.Briefing("demo"));
+        await h.DropAsync("briefing-demo.md", WorkflowHarness.Briefing("demo", t => t + "\nAndere Fassung.\n")); // nicht identisch (sonst duplikat)
         Assert.Contains(h.Audit.Entries, a => a.Event == "briefing_rejected" && a.Reason == "link");
         Assert.Empty(h.Events(Topics.EventBriefingResolved)); // nichts verworfen
         Assert.Equal("zur_entscheidung", h.Entry("demo")!.Status);
