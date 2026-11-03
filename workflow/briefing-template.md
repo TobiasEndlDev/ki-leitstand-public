@@ -66,7 +66,7 @@ workspace: <id>                  # Herdr-Workspace
 data:
   class: grün|gelb|rot           # strengste vorkommende Klasse
   route: cloud|local|gemischt    # gemischt = Teile laufen lokal, im Text begründen
-  # ausnahme: A-1                # optional: Ausnahme aus AI-ROUTING §5 / configusnahmen.yaml
+  # ausnahme: A-1                # optional: Ausnahme aus AI-ROUTING §5 / config\ausnahmen.yaml
 budget:
   total_pct: <Zahl>              # geschätzter Anteil am Wochenkontingent, gesamt
   models: {koordinator: opus, umsetzung: sonnet, review: opus}
