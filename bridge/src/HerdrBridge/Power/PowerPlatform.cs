@@ -41,6 +41,9 @@ public interface IPowerSystemReader
 
     /// <summary><c>HKLM\SYSTEM\CurrentControlSet\Control\Power\HibernateEnabled</c> oder null.</summary>
     int? HibernateEnabled();
+
+    /// <summary><c>HKLMSOFTWAREMicrosoftWindows NTCurrentVersionWinlogonAutoAdminLogon</c> = 1. Nicht lesbar heißt: nicht 1 (nur Registry lesen, kein Kennwort).</summary>
+    bool AutoAdminLogonEnabled();
 }
 
 /// <summary>Win32 per P/Invoke (keine Shell, kein shutdown.exe, kein rundll32).</summary>
@@ -320,9 +323,18 @@ public sealed class WindowsPowerSystemReader : IPowerSystemReader
                 var text = await output.ConfigureAwait(false);
                 return process.ExitCode == 0 ? text : null;
             }
-            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            catch (OperationCanceledException)
             {
-                process.Kill(entireProcessTree: true);
+                // Zeitlimit oder Beenden der Bridge: Prozess in beiden Fällen beenden.
+                try
+                {
+                    process.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex) when (ex is InvalidOperationException or Win32Exception)
+                {
+                }
+
+                ct.ThrowIfCancellationRequested();
                 return null;
             }
         }
@@ -350,6 +362,24 @@ public sealed class WindowsPowerSystemReader : IPowerSystemReader
             return null;
         }
     }
+
+    public bool AutoAdminLogonEnabled()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return false;
+        }
+
+        try
+        {
+            return Microsoft.Win32.Registry.GetValue(@"HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon", "AutoAdminLogon", null)
+                is string s && s.Trim() == "1";
+        }
+        catch (Exception ex) when (ex is System.Security.SecurityException or IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }
 
 /// <summary>Auswertung der Selbstprüfung (power-v1 §8). Sprachabhängige Ausgaben nur über Hex-Werte.</summary>
@@ -368,10 +398,11 @@ public static partial class PowerSelfCheck
 
     public static readonly string[] WakeArmedArgs = ["/devicequery", "wake_armed"];
 
+    /// <summary>Exakter Zeilenvergleich (getrimmt, ohne Groß-/Kleinschreibung): ein kurzer Name trifft nicht fremde Geräte.</summary>
     public static string NicWake(string? wakeArmedOutput, string nicName) =>
         wakeArmedOutput is null || string.IsNullOrWhiteSpace(nicName)
             ? Unknown
-            : wakeArmedOutput.Contains(nicName, StringComparison.OrdinalIgnoreCase) ? Ok : Warning;
+            : wakeArmedOutput.Split('\n').Any(l => string.Equals(l.Trim(), nicName.Trim(), StringComparison.OrdinalIgnoreCase)) ? Ok : Warning;
 
     public static string HibernateOff(int? value) => value is null ? Unknown : value == 0 ? Ok : Warning;
 

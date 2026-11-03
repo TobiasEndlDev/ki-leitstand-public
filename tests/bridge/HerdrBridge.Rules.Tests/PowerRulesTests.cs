@@ -67,6 +67,35 @@ public class PowerRulesTests
         Assert.Equal("too_large", Check(Rule(extra: ",\"x\":\"" + new string('a', 600) + "\"")).Code);
     }
 
+
+    [Theory]
+    [InlineData("v")]
+    [InlineData("policy")]
+    [InlineData("idle_min")]
+    [InlineData("gruende")]
+    [InlineData("ts")]
+    public void MissingRequiredField_IsRejected(string field)
+    {
+        var json = "{\"v\":1,\"policy\":\"schlafen_erlaubt\",\"idle_min\":30,\"gruende\":[\"leerlauf\"],\"ts\":\"2026-11-03T10:00:00Z\"}";
+        using var doc = System.Text.Json.JsonDocument.Parse(json);
+        var parts = doc.RootElement.EnumerateObject().Where(p => p.Name != field).Select(p => $"\"{p.Name}\":{p.Value.GetRawText()}");
+        var r = Check("{" + string.Join(",", parts) + "}");
+        Assert.False(r.Ok);
+        Assert.NotNull(r.Code);
+    }
+
+    [Theory]
+    [InlineData("\"leerlauf\"")]
+    [InlineData("{\"a\":1}")]
+    [InlineData("null")]
+    public void Gruende_NotAnArray_IsRejected(string value) => Assert.Equal("bad_gruende", Check(Rule(gruende: value)).Code);
+
+    [Theory]
+    [InlineData("[1]")]
+    [InlineData("[null]")]
+    [InlineData("[[\"leerlauf\"]]")]
+    [InlineData("[\"leerlauf\",true]")]
+    public void Gruende_NonStringEntries_AreRejected(string value) => Assert.Equal("unknown_grund", Check(Rule(gruende: value)).Code);
     [Fact]
     public void Size_IsMeasuredInBytes()
     {
@@ -77,15 +106,22 @@ public class PowerRulesTests
 
 public class PowerHoldTests
 {
-    private static PowerHoldResult Check(string minutes, string extra = "") => PowerHold.Validate(Encoding.UTF8.GetBytes(
-        "{\"v\":1,\"action\":\"power_hold\",\"request_id\":\"req-12345678\",\"ts\":\"2026-11-03T10:00:00Z\",\"minutes\":" + minutes + extra + "}"));
+    private static bool Read(string minutesJson, out int minutes)
+    {
+        using var doc = System.Text.Json.JsonDocument.Parse("{\"minutes\":" + minutesJson + "}");
+        return PowerHold.TryReadMinutes(doc.RootElement, out minutes);
+    }
 
     [Theory]
     [InlineData("0", 0)]
     [InlineData("30", 30)]
     [InlineData("60", 60)]
     [InlineData("120", 120)]
-    public void ValidMinutes_AreAccepted(string minutes, int expected) => Assert.Equal(expected, Check(minutes).Minutes);
+    public void ValidMinutes_AreAccepted(string minutes, int expected)
+    {
+        Assert.True(Read(minutes, out var m));
+        Assert.Equal(expected, m);
+    }
 
     [Theory]
     [InlineData("45")]
@@ -93,21 +129,13 @@ public class PowerHoldTests
     [InlineData("\"60\"")]
     [InlineData("60.5")]
     [InlineData("null")]
-    public void InvalidMinutes_AreRejected(string minutes)
-    {
-        var r = Check(minutes);
-        Assert.False(r.Ok);
-        Assert.Equal("bad_minutes", r.Code);
-        Assert.Equal("req-12345678", r.RequestId);
-    }
+    [InlineData("[60]")]
+    public void InvalidMinutes_AreRejected(string minutes) => Assert.False(Read(minutes, out _));
 
     [Fact]
-    public void ExtraField_BrokenJson_AndWrongVersionOrAction_AreRejected()
+    public void MissingMinutes_IsRejected()
     {
-        Assert.Equal("extra_field", Check("60", ",\"x\":1").Code);
-        Assert.Equal("bad_json", PowerHold.Validate("{"u8).Code);
-        Assert.Equal("bad_version", PowerHold.Validate("{\"v\":2,\"action\":\"power_hold\",\"request_id\":\"req-12345678\",\"ts\":\"x\",\"minutes\":0}"u8).Code);
-        Assert.Equal("bad_action", PowerHold.Validate("{\"v\":1,\"action\":\"local_ai_mode\",\"request_id\":\"req-12345678\",\"ts\":\"x\",\"minutes\":0}"u8).Code);
-        Assert.Equal("bad_request_id", PowerHold.Validate("{\"v\":1,\"action\":\"power_hold\",\"request_id\":\"kurz\",\"ts\":\"x\",\"minutes\":0}"u8).Code);
+        using var doc = System.Text.Json.JsonDocument.Parse("{}");
+        Assert.False(PowerHold.TryReadMinutes(doc.RootElement, out _));
     }
 }

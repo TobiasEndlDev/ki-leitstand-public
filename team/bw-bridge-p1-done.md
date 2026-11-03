@@ -42,3 +42,15 @@ Voraussichtlich **kein Admin nötig**: gleiche Form wie `install-autostart.ps1` 
 
 1. `register-autologon-lock.ps1`: Systemlaufzeit jetzt aus `Win32_OperatingSystem.LastBootUpTime` (< 5 min) statt `[Environment]::TickCount64` (in Windows PowerShell 5.1 nicht vorhanden). Nicht lesbar → sperren (fail-safe, im Kommentar genannt); `AutoAdminLogon` nicht lesbar oder ≠ 1 → nicht sperren. Neuer Schalter `-Check` wertet nur den Bedingungsausdruck in `powershell.exe` aus (ohne Sperrzeile). Geprüft hier: Bedingung `False` (Laufzeit 63 min), Laufzeit-Ausdruck `< 5 min` = `False`, bei Lesefehler fällt er auf `True` (sperren).
 2. `JobCatalogTests.RepoCatalog_ParsesThreeVoiceJobs` liest den alten Drei-Jobs-Katalog aus `tests/bridge/fixtures/jobs-three-voice.yaml` (Stand `2bd4e14^`); Erwartung unverändert.
+
+## Nachtrag Review (`review/bw-p1-bridge.md`, power-v1 v1.2 gemerged)
+
+- **M-1:** Schicht 2 sperrt bei Laufzeit < 10 min auch, wenn Sitzung oder Eingabe nicht lesbar sind (fail-safe). Ausgelassen wird nur bei `Locked: true` oder nachweislicher Eingabe seit der Anmeldung. Sperrfehler → Audit `autologon_lock` mit Outcome `error` (und `sperre_nachgeholt` bleibt `false`). Tests angepasst/ergänzt (gesperrt, Sitzung unlesbar, Eingabe unlesbar, Eingabe seit Anmeldung, Sperrfehler).
+- **N-1:** Zusätzlich an `AutoAdminLogon = 1` gebunden (`IPowerSystemReader.AutoAdminLogonEnabled`, nur Registry lesen, nicht lesbar = nicht 1). Test dazu.
+- **N-2:** Die Sperre läuft als erster Schritt von `ExecuteAsync`, vor Discovery und MQTT (nur bei `enabled`, v1.2 §9). Test über `StartAsync`.
+- **N-3:** Selbstprüfung (`SelfCheckSafeAsync`) und Tick laufen in getrennten Fehlerbehandlungen; `_lastSelfCheck` wird immer gesetzt, Ergebnis bei Fehler `unbekannt`. Test.
+- **N-4:** `powercfg` wird bei Zeitlimit und bei Beenden der Bridge beendet (`Kill` mit Fehlerbehandlung).
+- **N-5:** `nic_wecken` vergleicht zeilenweise exakt (getrimmt, ohne Groß-/Kleinschreibung); Tests inkl. „Intel“ gegen „Intel(R) Ethernet“ = `warnung`. **Folge:** `power.nic_name` muss dem Zeilentext aus `powercfg /devicequery wake_armed` genau entsprechen.
+- **N-6:** `PowerHold.Validate` samt Ergebnis-Typ entfernt; nur `TryReadMinutes` bleibt (Tests umgestellt).
+- **N-7:** Rules-Negativtests für jedes fehlende Pflichtfeld, `gruende` als Nicht-Array und Nicht-String-Einträge; `power_hold`-Tests für Replay (`duplicate_request`), `stale_ts`, `future_ts`, retained, `topic_mismatch`; zusätzlicher Test, der das echte Repo-`jobs.yaml` lädt (aktuell leer, ohne Fehler). Der Fixture-Test bleibt.
+- Tests: Rules 42/42, Bridge 857/857 (zweimal gelaufen).

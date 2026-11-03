@@ -208,6 +208,12 @@ public sealed class PowerService : BackgroundService
     {
         try
         {
+            // Sperre nach Autologon als erster Schritt, vor Discovery und MQTT (Hub-Gate kann warten oder werfen).
+            if (Enabled)
+            {
+                await TryAutologonLockAsync().ConfigureAwait(false);
+            }
+
             await _hub.SetPowerDiscoveryAsync(stoppingToken).ConfigureAwait(false);
             if (!Enabled)
             {
@@ -215,16 +221,15 @@ public sealed class PowerService : BackgroundService
                 return;
             }
 
-            await TryAutologonLockAsync().ConfigureAwait(false);
             while (!stoppingToken.IsCancellationRequested)
             {
+                if (_lastSelfCheck is null || _time.GetUtcNow() - _lastSelfCheck >= SelfCheckInterval)
+                {
+                    await SelfCheckSafeAsync(stoppingToken).ConfigureAwait(false);
+                }
+
                 try
                 {
-                    if (_lastSelfCheck is null || _time.GetUtcNow() - _lastSelfCheck >= SelfCheckInterval)
-                    {
-                        await SelfCheckAsync(stoppingToken).ConfigureAwait(false);
-                    }
-
                     await TickAsync(stoppingToken).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
@@ -267,29 +272,34 @@ public sealed class PowerService : BackgroundService
     // ---------------------------------------------------------------- Sperre nach Autologon (§9)
 
     /// <summary>
-    /// Beim Bridge-Start: Systemlaufzeit &lt; 10 min, Sitzung nicht gesperrt und seit der Anmeldung keine Eingabe → sperren.
-    /// Nicht lesbare Angaben erfüllen die Bedingung nicht. Keine weitere Bedingung, kein Kommando von außen.
+    /// Beim Bridge-Start: Systemlaufzeit &lt; 10 min, <c>AutoAdminLogon</c> = 1, Sitzung nicht gesperrt und seit der Anmeldung
+    /// keine Eingabe → sperren. Fail-safe: sind Sitzung oder Eingabe nicht lesbar, wird trotzdem gesperrt (erneutes Sperren schadet
+    /// nicht); nur eine nachweislich gesperrte Sitzung oder nachweisliche Eingabe seit der Anmeldung lässt die Sperre aus.
+    /// <c>AutoAdminLogon</c> nicht lesbar heißt: nicht 1. Ein Sperrfehler geht ins Audit (<c>autologon_lock</c>, Outcome error).
+    /// Keine weitere Bedingung, kein Kommando von außen.
     /// </summary>
     public Task<bool> TryAutologonLockAsync()
     {
-        if (_platform.Uptime() >= LockUptimeLimit)
+        if (_platform.Uptime() >= LockUptimeLimit || !_reader.AutoAdminLogonEnabled())
         {
             return Task.FromResult(false);
         }
 
-        if (_platform.Session() is not { Locked: false } session)
+        var session = _platform.Session();
+        if (session is { Locked: true })
         {
             return Task.FromResult(false);
         }
 
-        if (_platform.LastInputAge() is not { } inputAge || inputAge < session.SinceLogon - LogonInputSlack)
+        if (session is { Locked: false } s && _platform.LastInputAge() is { } inputAge && inputAge < s.SinceLogon - LogonInputSlack)
         {
-            return Task.FromResult(false); // seit der Anmeldung gab es Eingaben (oder nicht lesbar)
+            return Task.FromResult(false); // seit der Anmeldung gab es Eingaben
         }
 
         if (!_platform.Lock())
         {
             _logger.LogWarning("Sperre nach Autologon fehlgeschlagen (LockWorkStation)");
+            _audit.Write(new AuditEntry(AuditEvents.AutologonLock, Outcome: "error"));
             return Task.FromResult(false);
         }
 
@@ -314,6 +324,26 @@ public sealed class PowerService : BackgroundService
             _logger.LogWarning("Power-Selbstprüfung: {Nic}/{Hibernate}/{Standby}/{Lock}", nic, hibernate, standby, consoleLock);
         }
     }
+
+    /// <summary>Selbstprüfung mit eigener Fehlerbehandlung: Bei Fehler Ergebnis <c>unbekannt</c>; <c>_lastSelfCheck</c> wird immer gesetzt.</summary>
+    internal async Task SelfCheckSafeAsync(CancellationToken ct)
+    {
+        try
+        {
+            await SelfCheckAsync(ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _selfCheck = SelfCheckResult.Unknown;
+            _logger.LogWarning("Power-Selbstprüfung fehlgeschlagen: {Error}", ex.GetType().Name);
+        }
+        finally
+        {
+            _lastSelfCheck = _time.GetUtcNow();
+        }
+    }
+
+    internal DateTimeOffset? LastSelfCheck => _lastSelfCheck;
 
     // ---------------------------------------------------------------- Auswertung (§5, §6)
 

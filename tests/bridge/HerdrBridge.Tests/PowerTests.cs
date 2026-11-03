@@ -52,11 +52,16 @@ internal sealed class FakePowerReader : IPowerSystemReader
     public string? StandbyIdle { get; set; }
     public string? ConsoleLock { get; set; }
     public int? Hibernate { get; set; }
+    public bool AutoAdminLogon { get; set; } = true;
+    public bool ThrowOnPowercfg { get; set; }
 
     public Task<string?> PowercfgAsync(IReadOnlyList<string> args, CancellationToken ct) =>
+        ThrowOnPowercfg ? throw new InvalidOperationException("boom") :
         Task.FromResult(args[0] == "/devicequery" ? WakeArmed : args[3] == "29f6c1db-86da-48c5-9fdb-f2b67b1f44da" ? StandbyIdle : ConsoleLock);
 
     public int? HibernateEnabled() => Hibernate;
+
+    public bool AutoAdminLogonEnabled() => AutoAdminLogon;
 }
 
 /// <summary>PowerService auf dem Phase-4-Kern: Hub + CaptureSink, FakeTimeProvider, alle Quellen ersetzt. Ruhe ist der Ausgangszustand.</summary>
@@ -119,11 +124,12 @@ internal sealed class PowerHarness : IAsyncDisposable
 
     public IEnumerable<AuditEntry> Audit(string ev) => H.Audit.Entries.Where(e => e.Event == ev);
 
-    public async Task<CmdOutcome?> HoldAsync(object minutes, string? requestId = null)
+    public async Task<CmdOutcome?> HoldAsync(object minutes, string? requestId = null, DateTimeOffset? ts = null, string? topic = null,
+        bool retained = false)
     {
-        var json = H.Cmd("power_hold", new Dictionary<string, object?> { ["minutes"] = minutes }, requestId);
-        return await Processor.HandleAsync(new IncomingCommand(Topics.CommandPrefix + "power_hold", Encoding.UTF8.GetBytes(json), false),
-            CancellationToken.None);
+        var json = H.Cmd("power_hold", new Dictionary<string, object?> { ["minutes"] = minutes }, requestId, ts);
+        return await Processor.HandleAsync(
+            new IncomingCommand(topic ?? Topics.CommandPrefix + "power_hold", Encoding.UTF8.GetBytes(json), retained), CancellationToken.None);
     }
 
     public ValueTask DisposeAsync() => H.DisposeAsync();
@@ -552,16 +558,33 @@ public class PowerTests
     }
 
     [Fact]
-    public async Task AutologonLock_NotWhenSessionAlreadyLocked_OrUnreadable()
+    public async Task AutologonLock_NotWhenSessionAlreadyLocked()
     {
         await using var p = await PowerHarness.CreateAsync();
         p.Platform.Sess = new SessionSnapshot(true, TimeSpan.FromMinutes(2));
         p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
         Assert.False(await p.Service.TryAutologonLockAsync());
-
-        p.Platform.Sess = null;
-        Assert.False(await p.Service.TryAutologonLockAsync());
         Assert.Equal(0, p.Platform.Locks);
+    }
+
+    [Fact]
+    public async Task AutologonLock_UnreadableSession_Locks_FailSafe()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Platform.Sess = null;
+        p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
+        Assert.True(await p.Service.TryAutologonLockAsync());
+        Assert.Equal(1, p.Platform.Locks);
+    }
+
+    [Fact]
+    public async Task AutologonLock_UnreadableInput_Locks_FailSafe()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Platform.Sess = new SessionSnapshot(false, TimeSpan.FromMinutes(2));
+        p.Platform.LastInputAt = null;
+        Assert.True(await p.Service.TryAutologonLockAsync());
+        Assert.Equal(1, p.Platform.Locks);
     }
 
     [Fact]
@@ -571,11 +594,55 @@ public class PowerTests
         p.Platform.Sess = new SessionSnapshot(false, TimeSpan.FromMinutes(2));
         p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromSeconds(30); // jemand hat getippt
         Assert.False(await p.Service.TryAutologonLockAsync());
-
-        p.Platform.LastInputAt = null; // nicht lesbar
-        Assert.False(await p.Service.TryAutologonLockAsync());
         Assert.Equal(0, p.Platform.Locks);
         Assert.Empty(p.Audit(AuditEvents.AutologonLock));
+    }
+
+    [Fact]
+    public async Task AutologonLock_NotWithoutAutoAdminLogon_OrWhenUnreadable()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Reader.AutoAdminLogon = false; // aus oder nicht lesbar: "nicht 1"
+        p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
+        Assert.False(await p.Service.TryAutologonLockAsync());
+        Assert.Equal(0, p.Platform.Locks);
+    }
+
+    [Fact]
+    public async Task AutologonLock_Failure_IsAuditedAsError()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Platform.LockOk = false;
+        p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
+        Assert.False(await p.Service.TryAutologonLockAsync());
+        Assert.Equal("error", Assert.Single(p.Audit(AuditEvents.AutologonLock)).Outcome);
+        await p.TickAsync();
+        Assert.False(p.LastState().GetProperty("sperre_nachgeholt").GetBoolean());
+    }
+
+    [Fact]
+    public async Task AutologonLock_RunsAtServiceStart_BeforeAnythingElse()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
+        await p.Service.StartAsync(CancellationToken.None);
+        for (var i = 0; i < 200 && p.Platform.Locks == 0; i++)
+        {
+            await Task.Delay(10);
+        }
+
+        Assert.Equal(1, p.Platform.Locks);
+        await p.Service.StopAsync(CancellationToken.None);
+    }
+
+    [Fact]
+    public async Task AutologonLock_DisabledModule_NeverLocks()
+    {
+        await using var p = await PowerHarness.CreateAsync(enabled: false);
+        p.Platform.LastInputAt = p.Time.GetUtcNow() - TimeSpan.FromMinutes(2);
+        await p.Service.StartAsync(CancellationToken.None);
+        await p.Service.StopAsync(CancellationToken.None);
+        Assert.Equal(0, p.Platform.Locks);
     }
 
     // ---- Selbstprüfung §8
@@ -584,7 +651,7 @@ public class PowerTests
     public async Task SelfCheck_Ok_Warning_Unknown()
     {
         await using var p = await PowerHarness.CreateAsync();
-        p.Reader.WakeArmed = "Intel(R) Ethernet Test-NIC\r\nHID-Tastatur";
+        p.Reader.WakeArmed = "HID-Tastatur\r\n  Test-NIC \r\n";
         p.Reader.Hibernate = 0;
         p.Reader.StandbyIdle = "Einstellungs-GUID: 29f6c1db\r\n  Mindestmögliche Einstellung: 0x00000000\r\n  Maximal: 0xffffffff\r\n  Aktueller Wechselstromeinstellungsindex: 0x00000000\r\n  Aktueller Gleichstromeinstellungsindex: 0x00000e10\r\n";
         p.Reader.ConsoleLock = "Possible Setting Index: 000\r\n  Current AC Power Setting Index: 0x00000001\r\n  Current DC Power Setting Index: 0x00000001\r\n";
@@ -617,7 +684,9 @@ public class PowerTests
         Assert.Equal("unbekannt", PowerSelfCheck.StandbyNever("kein Hexwert"));
         Assert.Equal("unbekannt", PowerSelfCheck.StandbyNever(null));
         Assert.Equal("unbekannt", PowerSelfCheck.NicWake(null, "x"));
-        Assert.Equal("ok", PowerSelfCheck.NicWake("Realtek PCIe GbE", "realtek pcie"));
+        Assert.Equal("ok", PowerSelfCheck.NicWake("Tastatur\r\nRealtek PCIe GbE\r\n", "realtek pcie gbe"));
+        Assert.Equal("warnung", PowerSelfCheck.NicWake("Intel(R) Ethernet", "Intel")); // N-5: kein Teiltreffer
+        Assert.Equal("warnung", PowerSelfCheck.NicWake("Realtek PCIe GbE", "realtek pcie"));
     }
 
     // ---- Konfiguration
@@ -656,3 +725,64 @@ public class PowerTests
     }
 }
 
+
+/// <summary>Review N-3/N-7: gemeinsamer Kommandopfad mit power_hold, Fehler der Selbstprüfung, echter leerer Repo-Katalog.</summary>
+public class PowerReviewTests
+{
+    [Fact]
+    public async Task PowerHold_Replay_IsDuplicateRequest()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        Assert.Equal("ok", (await p.HoldAsync(30, "replay-0001"))!.Result);
+        p.Time.Advance(TimeSpan.FromSeconds(31));
+        Assert.Equal("duplicate_request", (await p.HoldAsync(30, "replay-0001"))!.Reason);
+    }
+
+    [Fact]
+    public async Task PowerHold_StaleAndFutureTs_AreRejected()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        Assert.Equal("stale_ts", (await p.HoldAsync(30, "stale-0001", p.Time.GetUtcNow() - TimeSpan.FromSeconds(301)))!.Reason);
+        Assert.Equal("future_ts", (await p.HoldAsync(30, "future-001", p.Time.GetUtcNow() + TimeSpan.FromSeconds(61)))!.Reason);
+        p.Rule();
+        await p.TickAsync();
+        Assert.Null(p.LastState().GetProperty("hold_bis").GetString()); // nichts gesetzt
+    }
+
+    [Fact]
+    public async Task PowerHold_Retained_AndTopicMismatch_AreRejected()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        var retained = await p.HoldAsync(30, "retain-0001", retained: true);
+        Assert.Equal("schema", retained!.Reason);
+        var mismatch = await p.HoldAsync(30, "mismatch-01", topic: Topics.CommandPrefix + "local_ai_mode");
+        Assert.Equal("topic_mismatch", mismatch!.Reason);
+    }
+
+    [Fact]
+    public async Task SelfCheck_Failure_SetsLastSelfCheck_ResultUnknown_AndTickStillRuns()
+    {
+        await using var p = await PowerHarness.CreateAsync();
+        p.Reader.ThrowOnPowercfg = true;
+        await p.Service.SelfCheckSafeAsync(CancellationToken.None);
+        Assert.NotNull(p.Service.LastSelfCheck);
+        p.Rule();
+        await p.TickAsync();
+        Assert.Equal("unbekannt", p.LastState().GetProperty("selbstpruefung").GetProperty("nic_wecken").GetString());
+    }
+
+    [Fact]
+    public void RepoCatalog_JobsYaml_IsCurrentlyEmpty_AndValid()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "jobs.yaml")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        var result = HerdrBridge.Jobs.JobCatalog.Parse(File.ReadAllText(Path.Combine(dir!.FullName, "jobs.yaml")), s => s);
+        Assert.Empty(result.Errors);
+        Assert.Empty(result.Jobs);
+    }
+}

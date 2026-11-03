@@ -142,17 +142,12 @@ public static partial class PowerRules
     private static partial Regex UtcPattern();
 }
 
-/// <summary>Ergebnis der Prüfung von <c>power_hold</c>: Minuten oder Grund-Code.</summary>
-public sealed record PowerHoldResult(int? Minutes, string? Code, string? RequestId)
+/// <summary>
+/// Reine Prüfung der Minuten von <c>power_hold</c> (power-v1 §7, cmd.schema.json v1.1). Die übrigen Felder
+/// (v, action, request_id, ts, Topic, Zusatzfelder) prüft der gemeinsame Kommandopfad der Bridge.
+/// </summary>
+public static class PowerHold
 {
-    public bool Ok => Minutes is not null;
-}
-
-/// <summary>Reine Prüfung des Kommandos <c>power_hold</c> (power-v1 §7, cmd.schema.json v1.1).</summary>
-public static partial class PowerHold
-{
-    private static readonly HashSet<string> Fields = new(StringComparer.Ordinal) { "v", "action", "request_id", "ts", "minutes" };
-
     public static bool IsValidMinutes(int minutes) => minutes is 0 or 30 or 60 or 120;
 
     /// <summary><c>minutes</c> aus einem bereits als Objekt geprüften Kommando (nur Ganzzahl 0/30/60/120, keine Zeichenkette).</summary>
@@ -162,58 +157,4 @@ public static partial class PowerHold
         return root.TryGetProperty("minutes", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out minutes)
             && IsValidMinutes(minutes);
     }
-
-    public static PowerHoldResult Validate(ReadOnlySpan<byte> payload)
-    {
-        JsonDocument doc;
-        try
-        {
-            doc = JsonDocument.Parse(payload.ToArray(), new JsonDocumentOptions { MaxDepth = 4, AllowDuplicateProperties = false });
-        }
-        catch (JsonException)
-        {
-            return new PowerHoldResult(null, "bad_json", null);
-        }
-
-        using (doc)
-        {
-            var root = doc.RootElement;
-            if (root.ValueKind != JsonValueKind.Object)
-            {
-                return new PowerHoldResult(null, "not_object", null);
-            }
-
-            string? requestId = root.TryGetProperty("request_id", out var r) && r.ValueKind == JsonValueKind.String ? r.GetString() : null;
-            if (requestId is null || !RequestIdPattern().IsMatch(requestId))
-            {
-                return new PowerHoldResult(null, "bad_request_id", null);
-            }
-
-            PowerHoldResult Fail(string code) => new(null, code, requestId);
-            if (root.EnumerateObject().Any(p => !Fields.Contains(p.Name)))
-            {
-                return Fail("extra_field");
-            }
-
-            if (!root.TryGetProperty("v", out var v) || v.ValueKind != JsonValueKind.Number || !v.TryGetInt32(out var version) || version != 1)
-            {
-                return Fail("bad_version");
-            }
-
-            if (!root.TryGetProperty("action", out var a) || a.ValueKind != JsonValueKind.String || a.GetString() != "power_hold")
-            {
-                return Fail("bad_action");
-            }
-
-            if (!root.TryGetProperty("ts", out var t) || t.ValueKind != JsonValueKind.String || t.GetString() is not { Length: <= 40 })
-            {
-                return Fail("bad_ts");
-            }
-
-            return TryReadMinutes(root, out var minutes) ? new PowerHoldResult(minutes, null, requestId) : Fail("bad_minutes");
-        }
-    }
-
-    [GeneratedRegex(@"^[A-Za-z0-9_-]{8,64}\z", RegexOptions.CultureInvariant)]
-    private static partial Regex RequestIdPattern();
 }
