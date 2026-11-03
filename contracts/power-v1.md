@@ -1,6 +1,6 @@
 # Vertrag power-v1: Bereitschaft von PC und lokaler KI (HA ↔ Bridge)
 
-Version 1.0 · Stand: 03.11.2026 · Projekt `briefing-workflow`, Phase 1 · Grundlage: Briefing D15/D7 neu, Ä1–Ä3 (`workflow/projects/briefing-workflow/briefing-aenderungen.md`, freigegeben 03.11.2026) · Änderungen nur durch den Koordinator, versioniert
+Version 1.1 · Stand: 03.11.2026 · Projekt `briefing-workflow`, Phase 1 · Grundlage: Briefing D15/D7 neu, Ä1–Ä3 (`workflow/projects/briefing-workflow/briefing-aenderungen.md`, freigegeben 03.11.2026) · Änderungen nur durch den Koordinator, versioniert
 
 Ergänzt `contracts/mqtt-v1.md` (Verbindung, Verfügbarkeit, Discovery-Regeln gelten unverändert) und `contracts/cmd.schema.json` (neue Aktion `power_hold`).
 
@@ -32,13 +32,13 @@ ACL: `herdr_bridge` bekommt **nur** `topic read herdr/config/#` dazu (schreibt `
 | `v` | genau `1` |
 | `policy` | `wach_halten` \| `schlafen_erlaubt` |
 | `idle_min` | Ganzzahl 10–240 |
-| `gruende` | Array, 1–4 Einträge, je einer von `ki_immer`, `ki_zeitplan`, `pc_immer`, `pc_zeitplan`, `leerlauf`; keine Dubletten |
+| `gruende` | Array, 1–4 Einträge, je einer von `ki_immer`, `ki_zeitplan`, `pc_immer`, `pc_zeitplan`, `leerlauf`, `unlesbar` (v1.1; nur mit `wach_halten` gültig); keine Dubletten |
 | `ts` | ISO-8601 UTC, höchstens 5 min in der Zukunft |
 | sonst | keine weiteren Felder; Nutzlast ≤ 512 Byte |
 
 Die Bridge prüft genau das. Ungültig → letzte gültige Regel wird **verworfen**, es gilt `wach_halten`, `regel` in §4 = `ungueltig`, Audit-Eintrag `power_policy_rejected` (Grund-Code, kein Inhalt). Noch nie empfangen → `regel` = `fehlt`, `wach_halten`. Die Regel hat **keine** weitere Wirkung als „Standby erlaubt oder nicht“ und die Leerlaufdauer.
 
-HA veröffentlicht die Regel bei jeder Änderung von `sensor.pc_power_policy` (Zustand oder `idle_minutes`/`gruende`) und beim HA-Start.
+HA veröffentlicht die Regel bei jeder Zustandsänderung von `sensor.pc_power_policy` und beim HA-Start: Zustand (JSON) übernehmen, `ki_braucht_pc` entfernen, `v` und `ts` ergänzen, sonst nichts ändern.
 
 ### 3.1 Berechnung in HA (`sensor.pc_power_policy`)
 
@@ -53,7 +53,9 @@ Eingaben (Tobias' Einstellungen, Entity-IDs fest): `input_select.local_ai_readin
 
 Mindestens ein Grund → `wach_halten` mit allen zutreffenden Gründen. Keiner → `schlafen_erlaubt`, `gruende: ["leerlauf"]`. Unbekannte/unavailable Eingaben → `wach_halten`, Hinweis „Einstellung nicht lesbar“.
 
-Attribute: `idle_minutes`, `gruende`, `hinweise` (Liste `{bei: <entity_id>, text: <Klartext>}`), `ki_braucht_pc` (true bei `ki_immer` oder `ki_zeitplan`). Hinweistexte nach Briefing-Änderung Ä1 (Tabelle „Hinweise“).
+**Form (v1.1, ohne YAML):** `sensor.pc_power_policy` ist ein UI-Vorlagen-Helfer. Sein **Zustand** ist die kompakte Regel als JSON (≤ 255 Zeichen), z. B. `{"policy":"wach_halten","idle_min":30,"gruende":["ki_immer"],"ki_braucht_pc":true}`. Das ist die **einzige** Stelle mit Regel-Logik. Bei unlesbaren/unavailable Eingaben: `{"policy":"wach_halten","idle_min":30,"gruende":["unlesbar"],"ki_braucht_pc":false}`; das wird normal veröffentlicht (sicherer Zustand).
+
+**Hinweise** (Klartext nach Ä1, Tabelle „Hinweise“) sind drei Anzeige-Sensoren als UI-Helfer, Zustand = Text oder leer: `sensor.local_ai_readiness_hint`, `sensor.pc_power_mode_hint`, `sensor.pc_active_hours_hint`. Sie lesen nur `sensor.pc_power_policy` und die Einstellungen und enthalten **keine** eigene Regel-Logik (nur Textauswahl).
 
 ## 4. Zustand `herdr/state/power` (Bridge → HA)
 
@@ -131,5 +133,6 @@ Beim Bridge-Start: Systemlaufzeit < 10 min **und** Sitzung nicht gesperrt (WTS-S
 - Dashboard-Abschnitt „Strom & lokale KI“ im Reiter System (Ä1).
 
 ## 11. Änderungen
+- 1.1 (03.11.2026): §3.1 Form ohne YAML (Tobias: A3) – Regel als JSON-Zustand, Hinweise als drei Anzeige-Sensoren; Veröffentlichung nur noch auf Zustandsänderung; neuer Grund `unlesbar` (§3), Feld `ki_braucht_pc` nur im HA-Zustand, nicht in der MQTT-Nutzlast.
 
 - 1.0 (03.11.2026): erste Fassung.
