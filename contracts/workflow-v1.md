@@ -1,6 +1,6 @@
 # Vertrag workflow-v1: Eingang, Vorprüfung, Annahme-Sitzung (Bridge ↔ Werkzeuge ↔ HA)
 
-Version 1.1 · Stand: 03.11.2026 (1.1: Review P2, Tobias-Entscheidungen M-2, M-3, N-1, N-3, Auslegungen §3.6, §4.2 B_*) · Projekt `briefing-workflow`, Phase 2 · Grundlage: Briefing D3–D6, D14, Ä6, Ä9 (`%USERPROFILE%\ki-workflow\projects\briefing-workflow\briefing-aenderungen.md`) · Änderungen nur durch den Koordinator, versioniert
+Version 1.2 · Stand: 04.11.2026 (1.2: Datenklassen-Ausnahmen §9a, `C_ausnahme`; 1.1: Review P2, Tobias-Entscheidungen M-2, M-3, N-1, N-3, Auslegungen §3.6, §4.2 B_*) · Projekt `briefing-workflow`, Phase 2 · Grundlage: Briefing D3–D6, D14, Ä6, Ä9 (`%USERPROFILE%\ki-workflow\projects\briefing-workflow\briefing-aenderungen.md`) · Änderungen nur durch den Koordinator, versioniert
 
 Ergänzt `contracts/mqtt-v1.md` (Verbindung, Discovery, Verfügbarkeit gelten unverändert), `contracts/cmd.schema.json` (v1.2: `briefing_decision`, `session_close`) und `contracts/approval-v1.md` (Nonce-Muster).
 
@@ -25,6 +25,7 @@ Ergänzt `contracts/mqtt-v1.md` (Verbindung, Discovery, Verfügbarkeit gelten un
                            pruefung.md, plan.json, session-done.json, entscheidung.json,
                            STATE.md, berichte\, alt\<ts>\
   config\workflow.yaml     Schwellen (§9, ändert nur Tobias)
+  config\ausnahmen.yaml    Datenklassen-Ausnahmen (§9a, ändert nur Tobias, 1.2)
   config\annahme-settings.json   Claude-Code-Einstellungen der Annahme-Sitzung (§5.3)
   usage\                   ab P3
 ```
@@ -90,7 +91,8 @@ Reine Funktion in `HerdrBridge.Rules` (kein I/O): Eingaben Briefing-Text, Regist
 | `C_injection_schwach` | Muster §4.3, Liste schwach | hinweis |
 | `C_unsichtbar` | Zeichen U+00AD, U+034F, U+180E, U+200B–U+200F, U+202A–U+202E, U+2060–U+2064, U+2066–U+2069, U+3164, U+FE00–U+FE0F und U+E0100–U+E01EF (außer **einem einzelnen** U+FE0E oder U+FE0F direkt nach einem Nicht-ASCII-Zeichen, z. B. „⚠️“), U+FEFF (außer BOM am Anfang), U+FFA0, U+E0000–U+E007F sowie alle übrigen Zeichen der Kategorie `Cf` | fehler |
 | `C_kommentar` | HTML-Kommentar `<!--` | hinweis |
-| `C_rot_cloud` | `data.class: rot` und `data.route: cloud` | fehler |
+| `C_rot_cloud` | `data.class: rot` und `data.route: cloud` | fehler; **hinweis**, wenn eine gültige Ausnahme greift (§9a, 1.2) |
+| `C_ausnahme` | (1.2) `data.ausnahme` gesetzt: Eintrag in `config\ausnahmen.yaml` mit dieser `ausnahme`-ID, `projekt == id`, `klasse`/`route` passen zum Kopf, `bis` ≥ heute (UTC). Greift → hinweis „Ausnahme <ID> aktiv bis <bis>“; gesetzt, aber nicht gültig (fehlt, anderes Projekt, abgelaufen, Datei unlesbar) → fehler | hinweis / fehler |
 | `C_kombination` | je eine Zeile: `internet: runtime` + `ha: write`; `ports` nicht leer; `external_services` nicht leer; `admin_steps` nicht leer (mit Anzahl) | hinweis |
 | `D_budget_summe` | Summe der Phasen-Budgets = `budget.total_pct` (±0,5) | fehler |
 | `D_wochenrest` | ab P3 | `nicht_geprueft` |
@@ -253,6 +255,22 @@ session_max_min: 120         # timeout..240
 ```
 
 Fehlt die Datei: Standardwerte. Ungültig: Standardwerte und Log-Warnung. Gelesen beim Start der Bridge.
+
+## 9a. `config/ausnahmen.yaml` (Datenklassen-Ausnahmen, nur Tobias, 1.2)
+
+Spiegelt `AI-ROUTING.md` §5. Ohne Eintrag hier wirkt eine dort beschriebene Ausnahme in der Vorprüfung nicht.
+
+```yaml
+v: 1
+ausnahmen:
+  - {ausnahme: A-1, projekt: haushaltsbuch-angleichung, klasse: rot, route: cloud, bis: 2027-03-31}
+```
+
+- `ausnahme` nach `^A-[0-9]{1,3}$`, `projekt` nach dem id-Muster, `klasse` ∈ {gelb, rot}, `route` ∈ {cloud, gemischt}, `bis` Datum `yyyy-MM-dd`, höchstens 20 Einträge, Datei ≤ 8 KB, kein Reparse-Point.
+- Gelesen **bei jeder Vorprüfung** (keine Bridge-Neustarts nötig). Fehlt die Datei: keine Ausnahmen. Ungültig: keine Ausnahmen, Log-Warnung, `C_ausnahme` = fehler für Briefings mit `data.ausnahme`.
+- Wirkung nur auf `C_rot_cloud` (fehler → hinweis). Alle anderen Prüfpunkte, insbesondere `C_secret`, `C_ip`, `C_host`, `C_mac` und der gesperrt-Pfad §5.1, bleiben unverändert.
+- Der Kopf-Wert `data.ausnahme` ist optional (nicht in `A_pflichtfeld`), Muster wie `ausnahme`.
+- Die Annahme-Sitzung sieht das Ergebnis über `vorpruefung.json` (Code `C_ausnahme`) und bewertet C2 der Checkliste danach.
 
 ## 10. Bridge-Konfiguration und Installation
 

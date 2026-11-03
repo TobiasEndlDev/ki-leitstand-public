@@ -24,7 +24,7 @@ Ergebnis je Punkt: ✅ ok · ⚠️ Hinweis (Annahme möglich, im Push nennen) �
 
 ## C. Sicherheit und Datenschutz
 - [ ] Keine Secrets, echten IPs oder Hostnamen im Briefing (sonst ❌, Tobias soll es maskieren).
-- [ ] `data.class` passt zu den beschriebenen Datenflüssen (`AI-ROUTING.md`). Rote Daten laufen nie über die Cloud. Gelbe Daten sind maskiert.
+- [ ] `data.class` passt zu den beschriebenen Datenflüssen (`AI-ROUTING.md`). Rote Daten laufen nie über die Cloud. Gelbe Daten sind maskiert. **Ausnahme (AI-ROUTING §5):** Meldet `vorpruefung.json` `C_ausnahme` als hinweis („aktiv“), ist rot über die Cloud im genannten Rahmen erlaubt → ⚠️ statt ❌; prüfe dann, ob das Briefing die Verbote der Ausnahme (Ablage, Logs, Weitergabe, Frist) als Regeln und `abort_if` umsetzt.
 - [ ] Jede deklarierte Fähigkeit ist begründet und minimal. Nicht deklarierte Fähigkeiten tauchen im Text nicht auf (sonst ❌).
 - [ ] **Riskante Kombinationen** bekommen ⚠️ und eine eigene Zeile im Push:
   - `internet: runtime` zusammen mit `ha: write`,
