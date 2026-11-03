@@ -1,6 +1,6 @@
 # AI-ROUTING – Was geht lokal, was in die Cloud?
 
-Stand: 30.10.2026 · v1 (Phase 6, aus Briefing §7) · Eigentümer: Tobias, gepflegt vom Koordinator. Gilt für alle Herdr-Workspaces, den Leitstand und den Job-Katalog.
+Stand: 03.11.2026 · v1.1 (Ausnahme A-1; v1 Phase 6, aus Briefing §7) · Eigentümer: Tobias, gepflegt vom Koordinator. Gilt für alle Herdr-Workspaces, den Leitstand und den Job-Katalog.
 
 **Grundregel: Im Zweifel lokal.**
 
@@ -48,3 +48,11 @@ Mischt sich etwas, gilt die strengste Klasse. Ein Log mit einem Token darin ist 
 | Frigate-Schnappschuss beschreiben | Rot | lokal |
 | Whisper-Log auswerten | Rot | lokal |
 | Lagebericht über die Agenten | Gelb (Pane-Inhalte) | lokal (Leitstand) |
+
+## 5. Ausnahmen (nur mit Tobias' ausdrücklicher Entscheidung, befristet)
+
+| ID | Projekt | Erlaubt | Weiterhin verboten | Gültig bis |
+|---|---|---|---|---|
+| A-1 (03.11.2026) | Haushaltsbuch-App (`<PROJEKTE>\Haushaltsbuch`), Angleichung an die bisher genutzte App | Bildschirmfotos und UI-Dumps (adb) der Alt-App und der neuen App **mit echten Finanzdaten**, nur an die Claude-Sitzungen dieses Projekts | echte Daten im GitHub-Repo (Ablage nur in nicht versioniertem `local/`), in Push-Texten, HA-Sensoren, Leitstand oder Logs außerhalb des Projekts; Weitergabe an andere Dienste; Secrets, Kontozugänge, Backup-Dateien in Prompts | Abschluss der Angleichungs-Phasen; danach gilt §1 wieder |
+
+Ein Briefing unter einer Ausnahme deklariert ehrlich `data.class: rot` und `route: cloud` und nennt die Ausnahme-ID. Die Vorprüfung meldet `C_rot_cloud` (rot); Tobias nimmt von Hand an.
