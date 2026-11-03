@@ -25,6 +25,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
     public Dictionary<string, string> Names { get; } = []; // pane_id -> Agentname
     public Dictionary<string, string> Cwds { get; } = []; // pane_id -> cwd
     public string StartStatus { get; set; } = "idle";
+    public string VisibleText { get; set; } = "Claude Code";
     private int _next = 10;
 
     public string Endpoint => "scripted";
@@ -75,7 +76,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
                     ? Ok("{\"type\":\"pane_info\",\"pane\":{\"pane_id\":\"" + pid + "\",\"workspace_id\":\"w\",\"tab_id\":\"t\"}}")
                     : Err("pane_not_found");
             case "agent.read":
-                return Ok("{\"type\":\"pane_read\",\"read\":{\"text\":\"Claude Code\\n> \"}}");
+                return Ok("{\"type\":\"pane_read\",\"read\":{\"text\":" + System.Text.Json.JsonSerializer.Serialize(VisibleText) + "}}");
             case "pane.close":
                 var closed = p.GetProperty("pane_id").GetString()!;
                 Panes.Remove(closed);

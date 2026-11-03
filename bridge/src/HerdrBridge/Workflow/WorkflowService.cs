@@ -491,6 +491,14 @@ public sealed partial class WorkflowService
             return;
         }
 
+        // Doppelter Empfang (Abnahme P2): dieselbe Datei (id + SHA-256) noch in Warteschlange, Prüfung oder Entscheidung → nichts anfassen
+        // (kein verworfen, kein neuer Lauf, kein Zähler). Nach fehler/abgelehnt ist ein erneutes Senden derselben Datei ausdrücklich erlaubt.
+        if (existing is { Status: BriefingStatus.Warteschlange or BriefingStatus.ZurEntscheidung } && existing.Sha256 == Convert.ToHexStringLower(SHA256.HashData(bytes)))
+        {
+            await RejectAsync(path, name, "duplikat", ct).ConfigureAwait(false);
+            return;
+        }
+
         // §3 Punkt 1a (M-2): Grenzen; abgelehnte Dateien zählen nicht
         _state.Intakes.RemoveAll(t => now - t > TimeSpan.FromDays(2));
         if (_state.Intakes.Count(t => now - t < TimeSpan.FromHours(1)) >= MaxPerHour
@@ -546,9 +554,10 @@ public sealed partial class WorkflowService
 
         var archive = UniquePath(EingangDir, Stamp() + "-" + name);
         Directory.CreateDirectory(EingangDir);
+        var sourceTime = new DateTimeOffset(File.GetLastWriteTimeUtc(path), TimeSpan.Zero);
         File.Move(path, archive);
         File.Copy(archive, Path.Combine(dir, "briefing.md"), overwrite: true);
-        _audit.Write(new AuditEntry(AuditEvents.BriefingReceived, Summary: $"id={id} bytes={bytes.Length} sha256={hash}"));
+        _audit.Write(new AuditEntry(AuditEvents.BriefingReceived, Summary: $"id={id} bytes={bytes.Length} sha256={hash} datei={name} quelle_mtime={Iso.Format(sourceTime)}"));
 
         File.WriteAllText(Path.Combine(dir, "vorpruefung.json"), result.ToJson(), new UTF8Encoding(false));
         _audit.Write(new AuditEntry(AuditEvents.VorpruefungDone, Summary: $"id={id} ampel={result.Ampel} fehler={result.Count(Stufe.Fehler)} hinweis={result.Count(Stufe.Hinweis)} nicht_geprueft={result.Count(Stufe.NichtGeprueft)}"));
@@ -732,15 +741,17 @@ public sealed partial class WorkflowService
 
             step = "bereit";
             var state = await WaitForIdleAsync(pane, ct).ConfigureAwait(false);
-            if (state is not (AgentState.Idle or AgentState.Done))
+
+            // Der Vertrauensdialog meldet Herdr als blocked: zuerst den Bildschirm prüfen, dann erst "nicht bereit" melden.
+            if (JobService.IsTrustDialog(await _herdr.ReadVisibleAsync(pane, ct).ConfigureAwait(false)))
             {
-                await FailAsync(e, step, "nicht_bereit", ct).ConfigureAwait(false);
+                await FailAsync(e, step, "ordner_nicht_vertraut", ct, TrustNotice).ConfigureAwait(false);
                 return;
             }
 
-            if (JobService.IsTrustDialog(await _herdr.ReadVisibleAsync(pane, ct).ConfigureAwait(false)))
+            if (state is not (AgentState.Idle or AgentState.Done))
             {
-                await FailAsync(e, step, "ordner_nicht_vertraut", ct).ConfigureAwait(false);
+                await FailAsync(e, step, "nicht_bereit", ct).ConfigureAwait(false);
                 return;
             }
 
@@ -770,12 +781,19 @@ public sealed partial class WorkflowService
     {
         var deadline = _time.GetUtcNow() + JobService.IdleTimeout;
         var last = AgentState.Unknown;
+        var polls = 0;
         while (_time.GetUtcNow() < deadline)
         {
             last = AgentStates.Parse((await _herdr.GetAgentAsync(paneId, ct).ConfigureAwait(false))?.AgentStatus);
             if (last is AgentState.Idle or AgentState.Done or AgentState.Blocked)
             {
                 return last;
+            }
+
+            // Zeigt Claude den Dialog, ohne dass Herdr "blocked" meldet, nicht die ganze Wartezeit verstreichen lassen.
+            if (++polls % 10 == 0 && JobService.IsTrustDialog(await _herdr.ReadVisibleAsync(paneId, ct).ConfigureAwait(false)))
+            {
+                return AgentState.Blocked;
             }
 
             await Task.Delay(PollInterval, _time, ct).ConfigureAwait(false);
@@ -787,7 +805,10 @@ public sealed partial class WorkflowService
     /// <summary>Wartezeit beim Warten auf idle (Tests verkürzen sie).</summary>
     public TimeSpan PollInterval { get; init; } = TimeSpan.FromMilliseconds(500);
 
-    private async Task FailAsync(BriefingEntry e, string step, string reason, CancellationToken ct)
+    /// <summary>Fester Hinweistext (Abnahme P2): Claude fragt beim ersten Start in einem neuen Ordner nach Vertrauen.</summary>
+    public const string TrustNotice = "Ordner projects einmal vertrauen";
+
+    private async Task FailAsync(BriefingEntry e, string step, string reason, CancellationToken ct, string? noticeText = null)
     {
         await ClosePaneAsync(e, ct).ConfigureAwait(false);
         var now = _time.GetUtcNow();
@@ -797,7 +818,7 @@ public sealed partial class WorkflowService
         e.AnnehmenErlaubt = false;
         _audit.Write(new AuditEntry(AuditEvents.SessionFailed, Summary: $"id={e.Id} schritt={step}", Reason: reason, Outcome: CmdResults.Error));
         _logger.LogWarning("Workflow: Sitzung {Id} nicht gestartet (Schritt {Step}, {Reason})", e.Id, step, reason);
-        await NoticeAsync("fehler", e.Id, $"Sitzung für {e.Id} nicht gestartet (Schritt {step}).", ct).ConfigureAwait(false);
+        await NoticeAsync("fehler", e.Id, noticeText ?? $"Sitzung für {e.Id} nicht gestartet (Schritt {step}).", ct).ConfigureAwait(false);
         _dirty = true;
     }
 
