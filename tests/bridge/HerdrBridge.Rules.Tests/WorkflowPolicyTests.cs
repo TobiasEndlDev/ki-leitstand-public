@@ -114,14 +114,26 @@ public sealed class WorkflowPolicyTests
     {
         Prepared();
         _wf.SetPrompt("demo", "Text demo Ende");
-        Ok("agent.prompt", P(("target", Name), ("text", "Text demo Ende")));
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende "))); // nicht byte-gleich
-        No("agent.prompt", P(("target", Name), ("text", "text demo ende")));
-        No("agent.prompt", P(("target", "other-koord"), ("text", "Text demo Ende"))); // fremde Sitzung
-        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende")));
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"), ("wait", null)));
+        Ok("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"))); // M-1: Ziel ist die eigene pane_id
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende "))); // nicht byte-gleich
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "text demo ende")));
+        No("agent.prompt", P(("target", "w1:p1"), ("text", "Text demo Ende"))); // fremde Pane
+        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"))); // Name als Ziel nicht mehr
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"), ("wait", null)));
+        _wf.AddPane("w9:p2", "anders"); // Text einer anderen id passt nicht zu dieser Pane
+        No("agent.prompt", P(("target", "w9:p2"), ("text", "Text demo Ende")));
         _wf.RemovePane("w9:p1");
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"))); // Pane nicht mehr eigen
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"))); // Pane nicht mehr eigen
+    }
+
+    [Fact]
+    public void N3_Id_mit_Bindestrich_am_Anfang_ist_nie_erlaubt()
+    {
+        _validDirs.Add(@"C:\wf\projects\-x");
+        Prepared();
+        No("pane.split", Split(cwd: @"C:\wf\projects\-x"));
+        _wf.AddPane("w9:p2", "-x");
+        No("agent.start", Start(name: "-x-koord", pane: "w9:p2", args: ["--model", "opus", "--remote-control", "-x-koord", "--settings", @"C:\wf\config\annahme-settings.json", "--strict-mcp-config", "--tools", "Read,Write,Edit,Glob,Grep"]));
     }
 
     [Fact]

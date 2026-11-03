@@ -31,6 +31,7 @@ public static partial class SessionDone
     public const string Abgebrochen = "abgebrochen";
     public const string Ungueltig = "ungueltig";
     public const string Zeitlimit = "zeitlimit";
+    public const string Gesperrt = "gesperrt";
 
     private static readonly HashSet<string> Fields =
         new(["v", "ereignis", "id", "ergebnis", "ampel", "push_text", "befunde", "plan", "ts"], StringComparer.Ordinal);
@@ -139,8 +140,14 @@ public static partial class SessionDone
                 return Fail("ts");
             }
 
+            var cleanPush = Clean(push);
+            if (cleanPush.Length == 0 || cleanBefunde.Any(b => b.Length == 0))
+            {
+                return Fail("leer_nach_bereinigung"); // N-5: nie ein leerer Push
+            }
+
             return new SessionDoneResult(
-                new SessionDoneData(ergebnis, ampel, Clean(push), cleanBefunde, planElement.GetBoolean(), ts), null);
+                new SessionDoneData(ergebnis, ampel, cleanPush, cleanBefunde, planElement.GetBoolean(), ts), null);
         }
     }
 
@@ -164,8 +171,7 @@ public static partial class SessionDone
         for (var i = 0; i < text.Length; i++)
         {
             var width = char.IsHighSurrogate(text[i]) && i + 1 < text.Length ? 2 : 1;
-            var cp = width == 2 ? char.ConvertToUtf32(text[i], text[i + 1]) : text[i];
-            if (!PreCheck.IsInvisible(cp) && !(width == 1 && char.IsControl(text[i])))
+            if (!PreCheck.IsInvisibleAt(text, i) && !(width == 1 && char.IsControl(text[i])))
             {
                 sb.Append(text, i, width);
             }
@@ -186,6 +192,6 @@ public static partial class SessionDone
 
     private static SessionDoneResult Fail(string code) => new(null, code);
 
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?([Zz]|[+-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant)]
     private static partial Regex IsoWithZone();
 }

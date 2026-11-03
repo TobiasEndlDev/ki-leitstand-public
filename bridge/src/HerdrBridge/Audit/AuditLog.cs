@@ -42,6 +42,7 @@ public static class AuditEvents
     public const string SessionTimeout = "session_timeout";
     public const string SessionClosed = "session_closed";
     public const string SessionFailed = "session_failed";
+    public const string SessionSkipped = "session_skipped";
     public const string BriefingDecided = "briefing_decided";
 }
 

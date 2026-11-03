@@ -27,6 +27,9 @@ namespace HerdrBridge.Workflow;
 public sealed partial class WorkflowService
 {
     public const string Fixed = "briefing_neu.md";
+    public const int MaxPerHour = 5;
+    public const int MaxPerDay = 20;
+    public const int MaxWaiting = 3;
     public const long MaxBriefingBytes = 200 * 1024;
     public const int MaxHeadBytes = 8 * 1024;
     public const string WorkspaceLabel = WorkflowPolicy.WorkspaceLabel;
@@ -47,6 +50,7 @@ public sealed partial class WorkflowService
     private string? _promptTemplate;
     private string? _checklist;
     private bool _dirty;
+    private readonly List<string> _notices = [];
 
     public WorkflowService(WorkflowConfig config, HerdrClient herdr, BridgeHub hub, IAuditLog audit, TimeProvider time,
         ILogger<WorkflowService> logger, IReadOnlyList<HerdrBridge.SecretGuard.SecretPattern>? patterns = null)
@@ -113,12 +117,12 @@ public sealed partial class WorkflowService
             _policy = new WorkflowPolicy(Root, CwdValid);
             _herdr.Workflow = _policy;
             LoadFixedFiles();
-            _state = _store.Load();
-            foreach (var e in _state.Briefings.Where(e => e.Status == BriefingStatus.Pruefung && e.PaneId is not null))
+            _state = _store.Load(out var damaged);
+            if (damaged)
             {
-                _policy.AddPane(e.PaneId!, e.Id);
+                _logger.LogWarning("Workflow: state.json unlesbar, gesichert als .defekt-<ts>");
+                _notices.Add("state.json war unlesbar und wurde gesichert; offene Briefings bitte prüfen.");
             }
-
             Directory.CreateDirectory(ProjectsDir);
             Directory.CreateDirectory(RejectedDir);
             _dirty = true;
@@ -129,6 +133,12 @@ public sealed partial class WorkflowService
         }
 
         await _hub.SetWorkflowDiscoveryAsync(ct).ConfigureAwait(false);
+        foreach (var text in _notices)
+        {
+            await NoticeAsync("fehler", null, text, ct).ConfigureAwait(false);
+        }
+
+        _notices.Clear();
         await FlushAsync(ct, force: true).ConfigureAwait(false);
     }
 
@@ -206,10 +216,10 @@ public sealed partial class WorkflowService
 
     // ------------------------------------------------------------------ Eingang (§3)
 
-    [GeneratedRegex(@"^briefing-[a-z0-9-]{1,40}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"^briefing-[a-z0-9][a-z0-9-]{0,39}\.md\z", RegexOptions.CultureInvariant | RegexOptions.IgnoreCase)]
     private static partial Regex NamePattern();
 
-    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
     /// <summary>Ein Abgleich des Download-Ordners (nur oberste Ebene). Der Beobachter ruft ihn bei Ereignissen und alle 30 s auf.</summary>
@@ -293,6 +303,12 @@ public sealed partial class WorkflowService
             return;
         }
 
+        if (HardLinkCount(path) > 1)
+        {
+            await RejectAsync(path, name, "link", ct).ConfigureAwait(false); // N-7: Hardlink auf eine fremde Datei
+            return;
+        }
+
         byte[] bytes;
         await using (var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
         {
@@ -333,6 +349,44 @@ public sealed partial class WorkflowService
 
         await AcceptAsync(path, name, bytes, text, id!, ct).ConfigureAwait(false);
     }
+
+    /// <summary>Anzahl der Hardlinks (Windows, <c>GetFileInformationByHandle</c>); bei Fehler 1.</summary>
+    internal static uint HardLinkCount(string path)
+    {
+        try
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                return 1;
+            }
+
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            return GetFileInformationByHandle(stream.SafeFileHandle, out var info) ? info.NumberOfLinks : 1;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return 1;
+        }
+    }
+
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    private struct ByHandleFileInformation
+    {
+        public uint FileAttributes;
+        public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+        public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+        public uint VolumeSerialNumber;
+        public uint FileSizeHigh;
+        public uint FileSizeLow;
+        public uint NumberOfLinks;
+        public uint FileIndexHigh;
+        public uint FileIndexLow;
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+    [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
+    private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle handle, out ByHandleFileInformation info);
 
     private static bool IsLocked(string path)
     {
@@ -437,23 +491,18 @@ public sealed partial class WorkflowService
             return;
         }
 
-        if (existing is { Status: BriefingStatus.ZurEntscheidung })
+        // §3 Punkt 1a (M-2): Grenzen; abgelehnte Dateien zählen nicht
+        _state.Intakes.RemoveAll(t => now - t > TimeSpan.FromDays(2));
+        if (_state.Intakes.Count(t => now - t < TimeSpan.FromHours(1)) >= MaxPerHour
+            || _state.Intakes.Count(t => t.UtcDateTime.Date == now.UtcDateTime.Date) >= MaxPerDay
+            || _state.Briefings.Count(b => b.Status == BriefingStatus.Warteschlange && b.Id != id) >= MaxWaiting)
         {
-            await PublishResolvedAsync(existing, "verworfen", ct).ConfigureAwait(false);
+            await RejectAsync(path, name, "limit", ct).ConfigureAwait(false);
+            return;
         }
 
-        // Ein neueres Briefing derselben id ersetzt ein wartendes (§5.1): kein Ablehnungsgrund, nur Ablage des alten Inhalts.
-        var dir = Path.Combine(ProjectsDir, id);
-        ArchiveOld(dir);
-        Directory.CreateDirectory(dir);
-
-        var archive = UniquePath(EingangDir, Stamp() + "-" + name);
-        Directory.CreateDirectory(EingangDir);
-        File.Move(path, archive);
-        File.Copy(archive, Path.Combine(dir, "briefing.md"), overwrite: true);
+        // H-1: zuerst prüfen (fail-closed), erst danach verwerfen, verschieben, kopieren – nie ein halber Zustand.
         var hash = Convert.ToHexStringLower(SHA256.HashData(bytes));
-        _audit.Write(new AuditEntry(AuditEvents.BriefingReceived, Summary: $"id={id} bytes={bytes.Length} sha256={hash}"));
-
         // Vorprüfung (§4): Register und Workspace-Labels bei jeder Prüfung frisch
         IReadOnlyCollection<string>? labels = null;
         try
@@ -468,11 +517,34 @@ public sealed partial class WorkflowService
         var patterns = _patterns ?? HerdrBridge.SecretGuard.SecretPatterns.Load(null, m => _logger.LogWarning("Muster: {Message}", m));
         var result = PreCheck.Run(new PreCheckInput(text, register, labels,
             t => HerdrBridge.SecretGuard.SecretPatterns.Scan(t, patterns).Count > 0, now, hash));
+        if (existing is { Status: BriefingStatus.ZurEntscheidung })
+        {
+            await PublishResolvedAsync(existing, "verworfen", ct).ConfigureAwait(false);
+        }
+
+        // Ein neueres Briefing derselben id ersetzt ein wartendes (§5.1): kein Ablehnungsgrund, nur Ablage des alten Inhalts.
+        var dir = Path.Combine(ProjectsDir, id);
+        if (Directory.Exists(dir) && new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            await RejectAsync(path, name, "link", ct).ConfigureAwait(false); // N-7: Junction als Projektordner
+            return;
+        }
+
+        ArchiveOld(dir);
+        Directory.CreateDirectory(dir);
+
+        var archive = UniquePath(EingangDir, Stamp() + "-" + name);
+        Directory.CreateDirectory(EingangDir);
+        File.Move(path, archive);
+        File.Copy(archive, Path.Combine(dir, "briefing.md"), overwrite: true);
+        _audit.Write(new AuditEntry(AuditEvents.BriefingReceived, Summary: $"id={id} bytes={bytes.Length} sha256={hash}"));
+
         File.WriteAllText(Path.Combine(dir, "vorpruefung.json"), result.ToJson(), new UTF8Encoding(false));
         _audit.Write(new AuditEntry(AuditEvents.VorpruefungDone, Summary: $"id={id} ampel={result.Ampel} fehler={result.Count(Stufe.Fehler)} hinweis={result.Count(Stufe.Hinweis)} nicht_geprueft={result.Count(Stufe.NichtGeprueft)}"));
 
+        _state.Intakes.Add(now);
         _state.Briefings.RemoveAll(b => b.Id == id);
-        _state.Briefings.Add(new BriefingEntry
+        var entry = new BriefingEntry
         {
             Id = id,
             Title = result.Title,
@@ -485,8 +557,22 @@ public sealed partial class WorkflowService
             AmpelWirksam = result.Ampel,
             Vorpruefung = [.. result.Punkte],
             PushText = (result.Title.Length > 0 ? result.Title : id) + " · Prüfung wartet",
-        });
+        };
+        _state.Briefings.Add(entry);
         _dirty = true;
+
+        // §5.1 (1.1, M-3): Secret/interne Adresse im Briefing → keine Cloud-Sitzung, sofort zur Entscheidung (gesperrt)
+        var blocking = result.Punkte.Where(p => p.Stufe == Stufe.Fehler && p.Code is "C_secret" or "C_ip" or "C_host" or "C_mac").ToList();
+        if (blocking.Count > 0)
+        {
+            entry.Ergebnis = SessionDone.Gesperrt;
+            entry.AmpelWirksam = Ampel.Rot;
+            entry.AnnehmenErlaubt = false;
+            entry.PushText = $"{(entry.Title.Length > 0 ? entry.Title : id)} · enthält Secret/interne Adresse – bitte maskieren und neu senden";
+            entry.Befunde = [.. blocking.Select(p => p.Text.Length > 120 ? p.Text[..120] : p.Text)];
+            _audit.Write(new AuditEntry(AuditEvents.SessionSkipped, Summary: $"id={id} codes={string.Join(',', blocking.Select(p => p.Code).Distinct())}"));
+            await ToDecisionAsync(entry, ct).ConfigureAwait(false);
+        }
     }
 
     private ProjectRegister? ReadRegister()
@@ -651,7 +737,7 @@ public sealed partial class WorkflowService
             step = "prompt";
             var prompt = _promptTemplate!.Replace("{{id}}", e.Id, StringComparison.Ordinal);
             policy.SetPrompt(e.Id, prompt);
-            await _herdr.PromptAsync(name, prompt, ct).ConfigureAwait(false);
+            await _herdr.PromptAsync(pane, prompt, ct).ConfigureAwait(false);
 
             var now = _time.GetUtcNow();
             e.Status = BriefingStatus.Pruefung;
@@ -733,14 +819,16 @@ public sealed partial class WorkflowService
         AgentState state;
         try
         {
-            if (e.PaneId is null || await _herdr.GetPaneAsync(e.PaneId, ct).ConfigureAwait(false) is null)
+            // H-2: erst die Identität (Workspace workflow, Agent <id>-koord), dann alles andere. Fremde Pane = verschwunden, nie schließen.
+            var check = await VerifyAsync(e, ct).ConfigureAwait(false);
+            if (!check.Own)
             {
                 _audit.Write(new AuditEntry(AuditEvents.SessionClosed, Summary: $"id={e.Id}", Reason: "pane_verschwunden"));
                 await FinishWithoutFileAsync(e, SessionDone.Abgebrochen, closePane: false, ct).ConfigureAwait(false);
                 return;
             }
 
-            state = AgentStates.Parse((await _herdr.GetAgentAsync(e.PaneId, ct).ConfigureAwait(false))?.AgentStatus);
+            state = check.State;
         }
         catch (HerdrException)
         {
@@ -772,7 +860,7 @@ public sealed partial class WorkflowService
             _dirty = true;
             try
             {
-                await _herdr.SendEscAsync(e.PaneId!, ct).ConfigureAwait(false);
+                await _herdr.SendWorkflowEscAsync(e.PaneId!, ct).ConfigureAwait(false);
             }
             catch (HerdrException ex)
             {
@@ -782,6 +870,33 @@ public sealed partial class WorkflowService
             _audit.Write(new AuditEntry(AuditEvents.SessionTimeout, Summary: $"id={e.Id}"));
             await NoticeAsync("zeitlimit", e.Id, $"Prüfung von {e.Id} dauert zu lange (Zeitlimit {Settings.SessionTimeoutMin} min).", ct).ConfigureAwait(false);
         }
+    }
+
+    /// <summary>
+    /// Gehört die gespeicherte Pane noch zu dieser Sitzung? Frisch aus dem Snapshot: Workspace mit dem Label <c>workflow</c>,
+    /// und ein Agent darin heißt <c>&lt;id&gt;-koord</c>. Nur dann nimmt die Policy die Pane als eigene an (Neustart-fest).
+    /// </summary>
+    private async Task<(bool Own, AgentState State)> VerifyAsync(BriefingEntry e, CancellationToken ct)
+    {
+        if (e.PaneId is null)
+        {
+            return (false, AgentState.Unknown);
+        }
+
+        var snapshot = await _herdr.GetSnapshotAsync(ct).ConfigureAwait(false);
+        var workspace = snapshot.Workspaces.FirstOrDefault(w => w.Label == WorkspaceLabel);
+        var pane = snapshot.Panes.FirstOrDefault(p => p.PaneId == e.PaneId);
+        var agent = snapshot.Agents.FirstOrDefault(a => a.PaneId == e.PaneId);
+        var own = workspace is not null && pane is not null && pane.WorkspaceId == workspace.WorkspaceId
+            && (agent is null || agent.Name == WorkflowPolicy.AgentName(e.Id));
+        if (!own)
+        {
+            _policy?.RemovePane(e.PaneId);
+            return (false, AgentState.Unknown);
+        }
+
+        _policy?.AddPane(e.PaneId, e.Id);
+        return (true, AgentStates.Parse(agent?.AgentStatus));
     }
 
     /// <summary>Datei lesen und prüfen. null = noch nicht lesbar (gesperrt); ungültig liefert ein Ergebnis ohne Daten.</summary>
@@ -812,6 +927,12 @@ public sealed partial class WorkflowService
         }
     }
 
+    private bool SecretScan(string text)
+    {
+        var patterns = _patterns ?? HerdrBridge.SecretGuard.SecretPatterns.Load(null, m => _logger.LogWarning("Muster: {Message}", m));
+        return HerdrBridge.SecretGuard.SecretPatterns.Scan(text, patterns).Count > 0;
+    }
+
     private async Task FinishWithFileAsync(BriefingEntry e, SessionDoneResult done, CancellationToken ct)
     {
         await ClosePaneAsync(e, ct).ConfigureAwait(false);
@@ -820,9 +941,22 @@ public sealed partial class WorkflowService
         {
             e.Ergebnis = d.Ergebnis;
             e.AmpelWirksam = SessionDone.EffectiveAmpel(e.AmpelVorpruefung, d.Ampel);
+            if (d.Ergebnis != SessionDone.Fertig)
+            {
+                e.AmpelWirksam = Ampel.Worse(e.AmpelWirksam, Ampel.Gelb); // N-2: unvollständig ist nie grün
+            }
+
             e.AnnehmenErlaubt = SessionDone.AnnehmenErlaubt(e.AmpelWirksam, d.Ergebnis, fileValid: true);
             e.PushText = d.PushText;
             e.Befunde = [.. d.Befunde];
+            if (d.Befunde.Prepend(d.PushText).Any(t => PreCheck.HasSensitive(t, SecretScan)))
+            {
+                // §6 (1.1, M-3): Ausgabe-Scan – fester Text, befunde leer, mindestens gelb
+                e.PushText = title + " · Prüfbericht enthielt Secret/interne Adresse – entfernt";
+                e.Befunde = [];
+                e.AmpelWirksam = Ampel.Worse(e.AmpelWirksam, Ampel.Gelb);
+                e.AnnehmenErlaubt = SessionDone.AnnehmenErlaubt(e.AmpelWirksam, d.Ergebnis, fileValid: true);
+            }
         }
         else
         {
@@ -1003,7 +1137,17 @@ public sealed partial class WorkflowService
             else
             {
                 _audit.Write(new AuditEntry(AuditEvents.SessionClosed, RequestId: cmd.RequestId, Summary: $"id={e.Id}", Reason: "kommando"));
-                await FinishWithoutFileAsync(e, SessionDone.Abgebrochen, closePane: true, ct).ConfigureAwait(false);
+                var closePane = false;
+                try
+                {
+                    closePane = (await VerifyAsync(e, ct).ConfigureAwait(false)).Own; // H-2: nur die eigene Pane schließen
+                }
+                catch (HerdrException)
+                {
+                    // Herdr nicht erreichbar: nichts schließen
+                }
+
+                await FinishWithoutFileAsync(e, SessionDone.Abgebrochen, closePane, ct).ConfigureAwait(false);
                 outcome = CmdOutcome.Ok("Sitzung geschlossen");
             }
         }

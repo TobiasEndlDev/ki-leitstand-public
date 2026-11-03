@@ -40,7 +40,7 @@ public sealed partial class WorkflowPolicy
 
     public static bool IsValidId(string? id) => id is not null && IdPattern().IsMatch(id);
 
-    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex IdPattern();
 
     public string ProjectDir(string id) => Root + Sep + "projects" + Sep + id;
@@ -192,15 +192,10 @@ public sealed partial class WorkflowPolicy
 
     internal bool PromptAllowed(string target, string text)
     {
-        if (!target.EndsWith(AgentSuffix, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var id = target[..^AgentSuffix.Length];
+        // M-1: Ziel ist die eigene pane_id (nie ein Name); der Text muss zur id dieser Pane gehören.
         lock (_gate)
         {
-            return IsValidId(id) && _panes.ContainsValue(id) && _prompts.TryGetValue(id, out var expected)
+            return _panes.TryGetValue(target, out var id) && _prompts.TryGetValue(id, out var expected)
                 && string.Equals(expected, text, StringComparison.Ordinal);
         }
     }

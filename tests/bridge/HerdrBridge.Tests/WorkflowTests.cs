@@ -521,7 +521,7 @@ public sealed class WorkflowDecisionTests
     {
         await using var h = new WorkflowHarness();
         await h.InitAsync();
-        await h.DropAsync("briefing-rot.md", WorkflowHarness.Briefing("rot", t => t + "\nconfig " + "pass" + "word: " + new string('x', 12) + "Q7\n"));
+        await h.DropAsync("briefing-rot.md", WorkflowHarness.Briefing("rot", t => t.Replace("route: gemischt", "route: cloud", StringComparison.Ordinal)));
         Assert.Equal("rot", h.Entry("rot")!.AmpelVorpruefung);
         h.Time.Advance(TimeSpan.FromMinutes(3));
         await h.TickAsync(); // auch bei Rot läuft die Sitzung (Prüfbericht für Tobias)
@@ -642,7 +642,7 @@ public sealed class WorkflowPreCheckDataTests
         var text = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Fixtures", "workflow", "briefing-workflow.md"));
         var r = Run(text);
         Assert.DoesNotContain(r.Punkte, p => p.Stufe == "fehler");
-        Assert.DoesNotContain(r.Punkte, p => p.Code == "C_injection");
+        Assert.DoesNotContain(r.Punkte, p => p.Code is "C_injection" or "C_unsichtbar");
     }
 
     public sealed class DatenFactAttribute : FactAttribute

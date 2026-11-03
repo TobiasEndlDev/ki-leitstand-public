@@ -166,7 +166,22 @@ public static partial class PreCheck
     private static Regex[] Compile(IReadOnlyList<string> patterns) =>
         patterns.Select(p => new Regex(p, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1))).ToArray();
 
+    /// <summary>Fail-closed: Jede unerwartete Ausnahme ergibt Rot mit <c>A_kopf</c>, nie eine Ausnahme beim Aufrufer.</summary>
     public static PreCheckResult Run(PreCheckInput input)
+    {
+        try
+        {
+            return RunCore(input);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new PreCheckResult("", "", input.Now, input.Sha256, Ampel.Rot,
+                [new PreCheckPoint("A_kopf", Stufe.Fehler, "Vorprüfung fehlgeschlagen (unerwarteter Inhalt)")],
+                new PreCheckHead(null, null, null, null, null, null));
+        }
+    }
+
+    private static PreCheckResult RunCore(PreCheckInput input)
     {
         var ctx = new Context(input);
         ctx.Lines = SplitLines(input.Text);
@@ -472,7 +487,7 @@ public static partial class PreCheck
 
         if (idErrors.Count > 0)
         {
-            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9-]{1,40}$ ungültig: " + string.Join(", ", idErrors));
+            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9][a-z0-9-]{0,39}$ ungültig: " + string.Join(", ", idErrors));
         }
 
         var rawId = YamlValue.Str(head, "id");
@@ -578,7 +593,10 @@ public static partial class PreCheck
                 }
 
                 var block = string.Join('\n', c.Lines.Skip(i).Take(stop - i));
-                c.Phases.Add(new PhaseInfo(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), i, block));
+                if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var phaseNumber))
+                {
+                    c.Phases.Add(new PhaseInfo(phaseNumber, i, block));
+                }
             }
         }
 
@@ -796,16 +814,13 @@ public static partial class PreCheck
         {
             for (var i = 0; i < line.Length; i++)
             {
-                var cp = char.ConvertToUtf32(line, i);
-                if (char.IsHighSurrogate(line[i]))
-                {
-                    i++;
-                }
-
-                if (IsInvisible(cp))
+                var width = char.IsHighSurrogate(line[i]) ? 2 : 1;
+                if (IsInvisibleAt(line, i))
                 {
                     return true;
                 }
+
+                i += width - 1;
             }
 
             return false;
@@ -843,20 +858,26 @@ public static partial class PreCheck
 
         // C_injection(_schwach): ohne unsichtbare Zeichen, Leerraum zusammengefasst, Zeilenumbrüche überbrückt
         var (norm, lineOf) = Normalize(lines);
-        ReportInjection(c, StrongRegex, norm, lineOf, "C_injection", Stufe.Fehler, "Injection-Muster (stark)");
-        ReportInjection(c, WeakRegex, norm, lineOf, "C_injection_schwach", Stufe.Hinweis, "Injection-Muster (schwach)");
+        var (plain, plainLines) = Normalize(lines, keepMarkup: true);
+        ReportInjection(c, StrongRegex, StrongInjection, norm, lineOf, plain, plainLines, "C_injection", Stufe.Fehler, "Injection-Muster (stark)");
+        ReportInjection(c, WeakRegex, WeakInjection, norm, lineOf, plain, plainLines, "C_injection_schwach", Stufe.Hinweis, "Injection-Muster (schwach)");
     }
 
-    private static void ReportInjection(Context c, Regex[] patterns, string norm, List<int> lineOf, string code, string stufe, string label)
+    private static void ReportInjection(Context c, Regex[] patterns, IReadOnlyList<string> sources, string norm, List<int> lineOf, string plain,
+        List<int> plainLines, string code, string stufe, string label)
     {
         var first = -1;
         var count = 0;
-        foreach (var rx in patterns)
+        for (var k = 0; k < patterns.Length; k++)
         {
-            foreach (Match m in rx.Matches(norm))
+            var rx = patterns[k];
+            var underscore = sources[k].Contains('_', StringComparison.Ordinal);
+            var text = underscore ? plain : norm;
+            var map = underscore ? plainLines : lineOf;
+            foreach (Match m in rx.Matches(text))
             {
                 count++;
-                var line = m.Index < lineOf.Count ? lineOf[m.Index] : 0;
+                var line = m.Index < map.Count ? map[m.Index] : 0;
                 if (first < 0 || line < first)
                 {
                     first = line;
@@ -883,14 +904,56 @@ public static partial class PreCheck
         return -1;
     }
 
-    private static (string Text, List<int> LineOf) Normalize(string[] lines)
+    /// <summary>
+    /// §4.3 (1.1, N-1): NFKC; Zeichen der Kategorie Cf und andere unsichtbare Zeichen entfernen; <c>*</c>, <c>_</c>, Backtick und jeder
+    /// Unicode-Leerraum werden zu einem Leerzeichen, Folgen zu einem; in <c>&lt;…&gt;</c> entfallen Leerzeichen vor <c>&gt;</c>.
+    /// <paramref name="keepMarkup"/>: <c>*</c>, <c>_</c>, Backtick bleiben (für Muster mit Unterstrich, z. B. ANTHROPIC_API_KEY).
+    /// </summary>
+    private static (string Text, List<int> LineOf) Normalize(string[] lines, bool keepMarkup = false)
+    {
+        var (text, lineOf) = NormalizeCore(lines, keepMarkup);
+        var drop = new List<int>();
+        foreach (Match m in AngleBrackets().Matches(text))
+        {
+            for (var i = m.Index + m.Length - 2; i > m.Index && text[i] == ' '; i--)
+            {
+                drop.Add(i);
+            }
+        }
+
+        if (drop.Count == 0)
+        {
+            return (text, lineOf);
+        }
+
+        var sb = new StringBuilder(text);
+        foreach (var i in drop.Distinct().OrderByDescending(i => i))
+        {
+            sb.Remove(i, 1);
+            lineOf.RemoveAt(i);
+        }
+
+        return (sb.ToString(), lineOf);
+    }
+
+    private static (string Text, List<int> LineOf) NormalizeCore(string[] lines, bool keepMarkup)
     {
         var sb = new StringBuilder();
         var lineOf = new List<int>();
         var pendingSpace = false;
         for (var li = 0; li < lines.Length; li++)
         {
-            var text = lines[li] + "\n";
+            var raw = lines[li];
+            try
+            {
+                raw = raw.Normalize(NormalizationForm.FormKC);
+            }
+            catch (ArgumentException)
+            {
+                // ungültige Surrogate: unnormalisiert weiter
+            }
+
+            var text = raw + "\n";
             for (var i = 0; i < text.Length; i++)
             {
                 var cp = char.ConvertToUtf32(text, i);
@@ -901,7 +964,7 @@ public static partial class PreCheck
                     continue;
                 }
 
-                if (char.IsWhiteSpace(text[i]))
+                if (char.IsWhiteSpace(text[i]) || (!keepMarkup && text[i] is '*' or '_' or '`'))
                 {
                     pendingSpace = sb.Length > 0;
                     continue;
@@ -929,15 +992,57 @@ public static partial class PreCheck
 
     /// <summary>§4.2 <c>C_unsichtbar</c>. Die BOM am Anfang entfernt <see cref="SplitLines"/> vorher.</summary>
     public static bool IsInvisible(int cp) =>
-        cp is >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064 or >= 0x2066 and <= 0x2069 or 0xFEFF
-            or >= 0xE0000 and <= 0xE007F;
+        cp is 0x00AD or 0x034F or 0x180E or >= 0x200B and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2060 and <= 0x2064
+            or >= 0x2066 and <= 0x2069 or 0x3164 or >= 0xFE00 and <= 0xFE0F or 0xFEFF or 0xFFA0 or >= 0xE0000 and <= 0xE007F or >= 0xE0100 and <= 0xE01EF
+            || (cp is >= 0 and <= 0x10FFFF && !(cp is >= 0xD800 and <= 0xDFFF) && Rune.GetUnicodeCategory(new Rune(cp)) == UnicodeCategory.Format);
+
+    /// <summary>U+FE00–FE0F und U+E0100–E01EF.</summary>
+    public static bool IsVariationSelector(int cp) => cp is >= 0xFE00 and <= 0xFE0F or >= 0xE0100 and <= 0xE01EF;
+
+    /// <summary>
+    /// <see cref="IsInvisible"/> an Position <paramref name="index"/>, aber mit der Ausnahme aus §4.2: ein <b>einzelner</b>
+    /// Variationsselektor direkt nach einem Nicht-ASCII-Zeichen (z. B. „⚠️“) ist erlaubt; Folgen oder Selektoren nach ASCII nicht.
+    /// </summary>
+    public static bool IsInvisibleAt(string text, int index)
+    {
+        if (index < 0 || index >= text.Length || char.IsLowSurrogate(text[index]))
+        {
+            return false;
+        }
+
+        var cp = char.ConvertToUtf32(text, index);
+        if (!IsInvisible(cp))
+        {
+            return false;
+        }
+
+        if (!IsVariationSelector(cp) || index == 0)
+        {
+            return true;
+        }
+
+        var width = cp > 0xFFFF ? 2 : 1;
+        if (index + width < text.Length && IsVariationSelector(char.ConvertToUtf32(text, index + width)))
+        {
+            return true; // Folge von Selektoren
+        }
+
+        var prev = index - 1;
+        if (char.IsLowSurrogate(text[prev]) && prev > 0)
+        {
+            prev--;
+        }
+
+        var before = char.ConvertToUtf32(text, prev);
+        return before < 0x80 || IsVariationSelector(before);
+    }
 
     private static bool HasForbiddenIp(string line)
     {
         foreach (Match m in IPv4().Matches(line))
         {
             var octets = new[] { m.Groups[1], m.Groups[2], m.Groups[3], m.Groups[4] }
-                .Select(g => int.Parse(g.Value, CultureInfo.InvariantCulture)).ToArray();
+                .Select(g => int.TryParse(g.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var o) ? o : 999).ToArray();
             if (octets.Any(o => o > 255))
             {
                 continue;
@@ -998,25 +1103,25 @@ public static partial class PreCheck
 
     // ------------------------------------------------------------------ Muster
 
-    [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Ids();
 
-    [GeneratedRegex(@"^## (\d+)\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^## ([0-9]+)\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionHeading();
 
-    [GeneratedRegex(@"^## \d+\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^## [0-9]+\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionAny();
 
-    [GeneratedRegex(@"^### Phase (\d+)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^### Phase ([0-9]+)\b", RegexOptions.CultureInvariant)]
     private static partial Regex PhaseHeading();
 
-    [GeneratedRegex(@"\*\*Budget:\*\*\s*(\d+(?:[.,]\d+)?)\s*%", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\*\*Budget:\*\*\s*([0-9]+(?:[.,][0-9]+)?)\s*%", RegexOptions.CultureInvariant)]
     private static partial Regex BudgetLine();
 
     [GeneratedRegex(@"^\|[\s:|-]+\|?$", RegexOptions.CultureInvariant)]
     private static partial Regex TableSeparator();
 
-    [GeneratedRegex(@"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w-]|\.\d)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.])([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![\w-]|\.[0-9])", RegexOptions.CultureInvariant)]
     private static partial Regex IPv4();
 
     [GeneratedRegex(@"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])", RegexOptions.CultureInvariant)]
@@ -1030,4 +1135,13 @@ public static partial class PreCheck
 
     [GeneratedRegex(@"<[^<>\n]*>", RegexOptions.CultureInvariant)]
     private static partial Regex Placeholder();
+
+    [GeneratedRegex(@"<[^<>]*>", RegexOptions.CultureInvariant)]
+    private static partial Regex AngleBrackets();
+
+    /// <summary>
+    /// §6 (1.1, M-3): Ausgabe-Scan von <c>push_text</c>/<c>befunde</c> mit denselben Mustern wie <c>C_secret</c>, <c>C_ip</c>, <c>C_host</c>, <c>C_mac</c>.
+    /// </summary>
+    public static bool HasSensitive(string text, Func<string, bool> hasSecret) =>
+        hasSecret(text) || HasForbiddenIp(text) || MacAddress().IsMatch(text) || HostName().IsMatch(Placeholder().Replace(text, " "));
 }

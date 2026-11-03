@@ -34,3 +34,34 @@ Branch `bridge-dev`, nichts gepusht, nicht nach main gemergt. Geändert nur in `
 - Echter Herdr-/MQTT-Lauf nicht gemacht (Auftrag: nur Fakes). HA-Seite (Push, Aktionen) nicht Teil.
 - `Rules/`-Diff braucht Tobias' Freigabe.
 - Hinweis: Hängende Testläufe wegen `working`-Fake (Endlosschleife) waren die Ursache des Commit-Limit-Absturzes; Harness ist behoben (`Working` statt `StartStatus`).
+
+## Nachtrag: Review-Korrekturen (review/bw-p2.md)
+
+Umgesetzt, ohne Vertragsänderung:
+- **H-1:** Ziffern-Regexe in PreCheck/SessionDone nur noch `[0-9]`, `int.TryParse`; `PreCheck.Run` fail-closed (jede Ausnahme → rot, `A_kopf` „Vorprüfung fehlgeschlagen“). Im Eingang läuft die Vorprüfung jetzt **vor** Verwerfen, `ArchiveOld`, Verschieben und Kopieren.
+- **H-2:** Vor `esc`, `pane.close`, „lebt noch“ und `session_close` prüft die Bridge frisch aus dem Snapshot: Pane liegt im Workspace mit Label `workflow`, ein Agent darin heißt `<id>-koord`. Sonst gilt die Sitzung als `abgebrochen` und die Pane wird nie angefasst. Nach einem Neustart nimmt die Policy gespeicherte Panes erst nach dieser Prüfung als eigene an.
+- **M-1:** `agent.prompt` geht an die eigene `pane_id`; die Policy verlangt `OwnsPane` und den Text zur id dieser Pane (Name als Ziel ist abgelehnt). Vertragsstelle §5.5/§5.2 Schritt 5 sollte entsprechend präzisiert werden (Ziel = Pane).
+- **N-2:** `ergebnis` ≠ `fertig` ergibt mindestens gelb. **N-4:** Workflow-Esc über `HerdrClient.SendWorkflowEscAsync` (nur `OwnsPane`), `agent_stop` unverändert. **N-5:** Leer nach Bereinigung → `session-done.json` ungültig (`leer_nach_bereinigung`). **N-7:** Hardlink (Linkanzahl > 1) und Junction als Projektordner → Ablehnung `link`. **N-8:** unlesbares `state.json` → Sicherung `.defekt-<ts>`, `.tmp` als Rückfall, `workflow_notice` `fehler`.
+
+Nicht umgesetzt (wartet auf Tobias/Vertrag): M-2, M-3, N-1, N-3. N-6 hingenommen.
+
+Tests: Rules 166, Bridge 910, alle grün (`--blame-hang-timeout 60s`, einzeln). Neu u. a. Vollbreite-/arabische Ziffern, riesige Phasennummer, Prüfer-Ausnahme, gleiche `pane_id` in anderem Workspace, fremder Agentname, Neustart mit fremder Pane, `session_close` auf fremde Pane, Prompt-Ziel, Hardlink/Junction, defektes `state.json`. Der `Rules/`-Diff (PreCheck, SessionDone, WorkflowPolicy) braucht weiter Tobias' Freigabe.
+
+## Nachtrag Runde 2 (workflow-v1 1.1, cmd.schema 1.3)
+
+Umgesetzt:
+- **M-2 (§3 Punkt 1a):** 5 Übernahmen je rollender Stunde, 20 je Tag (UTC), höchstens 3 in `warteschlange` (Ersetzen derselben id zählt nicht), sonst Ablehnung `limit`; Abgelehnte zählen nicht; Zähler in `state.json` (`intakes`), übersteht Neustart.
+- **§3.6 / §4.2 B_*:** unverändert (Auslegung bestätigt). **N-3:** id-Muster `^[a-z0-9][a-z0-9-]{0,39}$` in Eingang (Dateiname und Kopf), `A_id`, Kommando-Parser und `WorkflowPolicy`.
+- **N-1:** `C_unsichtbar` erweitert (U+00AD, 034F, 180E, 3164, FE00–FE0F, FFA0 und alle `Cf`); Normalisierung NFKC, `Cf` entfernt, `*` `_` Backtick und jeder Leerraum → ein Leerzeichen, `<SYSTEM >` → `<SYSTEM>`. Muster mit Unterstrich (`ANTHROPIC_(API_KEY|BASE_URL)`) werden zusätzlich auf einer Variante geprüft, in der `_ * `` erhalten bleiben (sonst wären sie nach der Normalisierung unauffindbar).
+- **M-3 (§5.1):** bei `C_secret`/`C_ip`/`C_host`/`C_mac` keine Sitzung; sofort `zur_entscheidung`, `ergebnis: gesperrt`, rot, nicht annehmbar, fester `push_text`, `befunde` = Orte der Vorprüfungspunkte, `briefing_ready`, Audit `session_skipped` (id, Codes). **§6:** Ausgabe-Scan von `push_text`/`befunde` (`PreCheck.HasSensitive`): Treffer → fester Text, `befunde` leer, mindestens gelb.
+- **N-2/N-5:** waren schon in Runde 1.
+
+**Frage/Befund (bitte entscheiden):**
+1. **U+FE0F in echten Briefings.** Das Briefing `briefing-workflow` enthält Emoji wie „⚠️“ (U+FE0F). Nach der neuen `C_unsichtbar`-Liste ist das ein `fehler` (rot), das Briefing selbst wäre rot. Ich habe den Vertrag wörtlich umgesetzt. In Fixture-Tests entferne ich U+FE0F vorab. Vorschlag: U+FE0F nur direkt nach einem Nicht-ASCII-Zeichen erlauben (Emoji-Variante) – dann Rules-Änderung und Vertragszeile.
+2. **Flags `--remote-control=<name>` / `--tools=…`:** nicht umgesetzt. §5.2 schreibt die Leerzeichen-Form vor. Mit dem neuen id-Muster kann der Wert nicht mehr mit `-` beginnen (N-3), das Risiko ist damit entschärft. Soll die `=`-Form gelten, muss der Vertrag §5.2 (und der Werkzeug-Teil) sie nennen.
+
+Tests: Rules 186, Bridge 923, grün. Der `Rules/`-Diff (PreCheck, SessionDone, WorkflowPolicy) braucht weiter Tobias' Freigabe.
+
+## Nachtrag Runde 3: Variationsselektor (workflow-v1, main 941b71d)
+
+`C_unsichtbar`: U+FE00–FE0F und U+E0100–E01EF sind nur als **einzelner** Selektor direkt nach einem Nicht-ASCII-Zeichen erlaubt (`PreCheck.IsInvisibleAt`); Folgen, Selektor nach ASCII oder am Zeilenanfang bleiben `fehler`. `SessionDone.Clean` lässt den erlaubten Selektor stehen und entfernt den Rest. Das Vorab-Entfernen von U+FE0F in den Fixture-Tests ist raus: `briefing-workflow` läuft unverändert ohne `C_unsichtbar` durch. Flags bleiben in der Leerzeichen-Form. Tests: Rules 199, Bridge 923, grün. `Rules/`-Diff weiter freigabepflichtig.
