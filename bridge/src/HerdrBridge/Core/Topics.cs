@@ -32,6 +32,12 @@ public static class Topics
     public const string ConfigPower = "herdr/config/power";
     public const string StatePower = "herdr/state/power";
 
+    // briefing-workflow P2 (workflow-v1 §7)
+    public const string StateWorkflow = "herdr/state/workflow";
+    public const string EventBriefingReady = "herdr/event/briefing_ready";
+    public const string EventBriefingResolved = "herdr/event/briefing_resolved";
+    public const string EventWorkflowNotice = "herdr/event/workflow_notice";
+
     public const string Online = "online";
     public const string Offline = "offline";
 }

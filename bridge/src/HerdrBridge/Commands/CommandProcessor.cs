@@ -29,7 +29,8 @@ public sealed class CommandProcessor(
     ILogger<CommandProcessor> logger,
     RequestIdStore? requestIds = null,
     Leitstand.LeitstandService? leitstand = null,
-    Power.PowerService? power = null)
+    Power.PowerService? power = null,
+    Workflow.WorkflowService? workflow = null)
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan MaxFuture = TimeSpan.FromSeconds(60);
@@ -89,7 +90,7 @@ public sealed class CommandProcessor(
                     .ConfigureAwait(false);
         }
 
-        audit.Write(new AuditEntry(AuditEvents.CmdReceived, ApprovalId: cmd.ApprovalId, RequestId: cmd.RequestId, AgentId: cmd.Target,
+        audit.Write(new AuditEntry(AuditEvents.CmdReceived, ApprovalId: cmd.ApprovalId, RequestId: cmd.RequestId, AgentId: cmd.Target ?? cmd.Id,
             Action: cmd.Action));
 
         CmdOutcome outcome;
@@ -111,7 +112,7 @@ public sealed class CommandProcessor(
         {
             // Entscheidungen protokolliert ApprovalService selbst (decision_received/decision_rejected).
             audit.Write(new AuditEntry(outcome.Result == CmdResults.Rejected ? AuditEvents.CmdRejected : AuditEvents.CmdExecuted,
-                ApprovalId: cmd.ApprovalId, RequestId: cmd.RequestId, AgentId: cmd.Target, Outcome: outcome.Result, Reason: outcome.Reason,
+                ApprovalId: cmd.ApprovalId, RequestId: cmd.RequestId, AgentId: cmd.Target ?? cmd.Id, Outcome: outcome.Result, Reason: outcome.Reason,
                 Action: cmd.Action));
         }
 
@@ -210,6 +211,13 @@ public sealed class CommandProcessor(
                 await power.HoldAsync(cmd.Minutes!.Value, ct).ConfigureAwait(false);
                 return CmdOutcome.Ok(cmd.Minutes == 0 ? "Halt aufgehoben" : "Halt " + cmd.Minutes + " min");
             }
+
+            case CmdActions.BriefingDecision:
+                // workflow-v1 §7.4: Prüfungen und Rate-Limit (1/s) im Dienst, nach Nonce und Frist wie approval-v1.
+                return workflow is { Enabled: true } ? await workflow.DecideAsync(cmd, ct).ConfigureAwait(false) : CmdOutcome.Reject(CmdReasons.NotEnabled);
+
+            case CmdActions.SessionClose:
+                return workflow is { Enabled: true } ? await workflow.CloseSessionAsync(cmd, ct).ConfigureAwait(false) : CmdOutcome.Reject(CmdReasons.NotEnabled);
 
             default: // local_ai_mode
             {

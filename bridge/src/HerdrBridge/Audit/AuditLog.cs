@@ -32,6 +32,17 @@ public static class AuditEvents
     public const string PowerSuspend = "power_suspend";
     public const string PowerSuspendFailed = "power_suspend_failed";
     public const string AutologonLock = "autologon_lock";
+
+    // briefing-workflow P2 (workflow-v1 §7.5): nie Briefing-Inhalt, Push-Text oder Befunde
+    public const string BriefingReceived = "briefing_received";
+    public const string BriefingRejected = "briefing_rejected";
+    public const string VorpruefungDone = "vorpruefung_done";
+    public const string SessionStarted = "session_started";
+    public const string SessionDone = "session_done";
+    public const string SessionTimeout = "session_timeout";
+    public const string SessionClosed = "session_closed";
+    public const string SessionFailed = "session_failed";
+    public const string BriefingDecided = "briefing_decided";
 }
 
 /// <summary>Eine Audit-Zeile (approval-v1 §8). Kein <c>tool_input</c> außer <c>summary</c>, keine Secrets.</summary>

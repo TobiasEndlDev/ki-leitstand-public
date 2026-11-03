@@ -86,3 +86,13 @@ power:
   whisper_port: 10300           # lokaler Port des Whisper-Dienstes (Blocker ki_anfrage: bestehende Verbindung)
   ki_nachlauf_min: 5            # Nachlauf nach Strata "beschäftigt" bzw. Whisper-Verbindung
   nic_name: "<NIC_NAME>"        # Anzeigename des Netzwerkadapters (Selbstprüfung nic_wecken)
+
+# briefing-workflow P2 (contracts/workflow-v1.md §10): Eingang, Vorprüfung, Annahme-Sitzung.
+# Abschnitt weglassen oder enabled: false = Funktion aus (kein Beobachter, keine Herdr-Aufrufe, Kommandos not_enabled).
+workflow:
+  enabled: false
+  root: '%USERPROFILE%\ki-workflow'
+  downloads: '%USERPROFILE%\Downloads'
+  # data_dir: leer = %APPDATA%\herdr-ha-bridge\workflow (state.json, prompts\briefing_neu.md, briefing-checkliste.md)
+  scan_s: 30                    # Abgleich zusätzlich zur Dateiüberwachung
+  stable_s: 5                   # Dateigröße in zwei Abgleichen im Abstand >= so vieler Sekunden gleich

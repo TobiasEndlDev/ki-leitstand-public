@@ -21,6 +21,12 @@ public static class Program
 {
     public static async Task<int> Main(string[] args)
     {
+        if (ArgValue(args, "--vorpruefen") is { } briefingFile)
+        {
+            return await Workflow.PreCheckCli.RunAsync(briefingFile, ArgValue(args, "--register"), Console.Out, Console.Error, TimeProvider.System)
+                .ConfigureAwait(false);
+        }
+
         var dryRun = args.Contains("--dry-run");
         var console = dryRun || args.Contains("--console");
         var configPath = ArgValue(args, "--config") ?? BridgeConfig.DefaultPath;
@@ -128,6 +134,8 @@ public static class Program
         services.AddSingleton<IPowerPlatform, WindowsPowerPlatform>();
         services.AddSingleton<IPowerSystemReader, WindowsPowerSystemReader>();
         services.AddSingleton<PowerService>();
+        services.AddSingleton(config.Workflow ?? new WorkflowConfig());
+        services.AddSingleton<Workflow.WorkflowService>();
         services.AddSingleton(sp =>
         {
             var processor = ActivatorUtilities.CreateInstance<CommandProcessor>(sp);
@@ -160,6 +168,7 @@ public static class Program
         services.AddHostedService(sp => sp.GetRequiredService<JobService>());
         services.AddHostedService(sp => sp.GetRequiredService<Leitstand.LeitstandService>());
         services.AddHostedService(sp => sp.GetRequiredService<PowerService>());
+        services.AddHostedService<Workflow.WorkflowHost>();
         services.AddHostedService(sp => sp.GetRequiredService<CommandDispatcher>());
     }
 

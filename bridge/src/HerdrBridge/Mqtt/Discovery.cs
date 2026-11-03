@@ -31,7 +31,7 @@ public static class Discovery
     public sealed record JobOption(string Id, string Title);
 
     /// <summary>Dynamische Optionen (Agent-IDs, Jobs); Änderungen → Discovery neu (§14.3).</summary>
-    public sealed record Options(IReadOnlyList<string> AgentIds, IReadOnlyList<JobOption> Jobs, bool Power = false)
+    public sealed record Options(IReadOnlyList<string> AgentIds, IReadOnlyList<JobOption> Jobs, bool Power = false, bool Workflow = false)
     {
         public static readonly Options Empty = new([], []);
     }
@@ -81,6 +81,7 @@ public static class Discovery
         .. Phase4(bridgeVersion, options),
         .. Phase5(bridgeVersion),
         .. PowerEntities(bridgeVersion, options.Power),
+        .. WorkflowEntities(bridgeVersion, options.Workflow),
     ];
 
     // request_id aus Zeitstempel in Mikrosekunden (Schema: ^[A-Za-z0-9_-]{8,64}$), ts mit Zeitzone (utcnow().isoformat()).
@@ -236,6 +237,26 @@ public static class Discovery
 
             w.WriteEndArray();
             w.WriteString("json_attributes_topic", Topics.StatePower);
+        }, AvailabilityKind.Bridge));
+    }
+
+    private const string WorkflowCountTemplate =
+        "{{ value_json.briefings | selectattr('status', 'eq', 'zur_entscheidung') | list | length if value_json.v == 1 else None }}";
+
+    /// <summary>workflow-v1 §7.1: <c>sensor.workflow_briefings</c> „Briefings – offen“ (Zustand = Anzahl zur Entscheidung, Attribute = Nutzlast).</summary>
+    private static IEnumerable<Entity> WorkflowEntities(string version, bool include)
+    {
+        if (!include)
+        {
+            yield break;
+        }
+
+        yield return new("sensor", "workflow_briefings", Build(version, "sensor", "workflow_briefings", "Briefings – offen", w =>
+        {
+            w.WriteString("state_topic", Topics.StateWorkflow);
+            w.WriteString("value_template", WorkflowCountTemplate);
+            w.WriteString("state_class", "measurement");
+            w.WriteString("json_attributes_topic", Topics.StateWorkflow);
         }, AvailabilityKind.Bridge));
     }
 

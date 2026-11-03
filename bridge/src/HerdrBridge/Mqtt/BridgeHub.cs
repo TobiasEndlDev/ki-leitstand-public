@@ -64,6 +64,7 @@ public sealed class BridgeHub
     private readonly Dictionary<string, string> _publishedDiscovery = new(StringComparer.Ordinal);
     private IReadOnlyList<Discovery.JobOption> _jobOptions = [];
     private bool _powerDiscovery;
+    private bool _workflowDiscovery;
 
     public BridgeHub(TimeProvider time, AgentsConfig config, uint expectedProtocol, string bridgeVersion, ILogger<BridgeHub> logger)
     {
@@ -272,6 +273,24 @@ public sealed class BridgeHub
         }
     }
 
+    /// <summary>workflow-v1 §7.1: <c>sensor.workflow_briefings</c> in die Discovery aufnehmen (gesetzt vom Workflow-Dienst).</summary>
+    public async Task SetWorkflowDiscoveryAsync(CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct).ConfigureAwait(false);
+        try
+        {
+            _workflowDiscovery = true;
+            if (_sink is { } sink)
+            {
+                await PublishDiscoveryLockedAsync(sink, onlyChanged: true, ct).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     /// <summary>Uhrenversatz Bridge − HA (§14.2); <c>herdr/bridge/info</c> nur bei Änderung neu.</summary>
     public async Task SetClockSkewAsync(long seconds, CancellationToken ct)
     {
@@ -304,7 +323,7 @@ public sealed class BridgeHub
     private async Task PublishDiscoveryLockedAsync(IMqttSink sink, bool onlyChanged, CancellationToken ct)
     {
         var agentIds = (_agents ?? []).Select(a => a.Id).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToList();
-        foreach (var entity in Discovery.All(BridgeVersion, new Discovery.Options(agentIds, _jobOptions, _powerDiscovery)))
+        foreach (var entity in Discovery.All(BridgeVersion, new Discovery.Options(agentIds, _jobOptions, _powerDiscovery, _workflowDiscovery)))
         {
             if (onlyChanged && _publishedDiscovery.TryGetValue(entity.Topic, out var old) && old == entity.Payload)
             {

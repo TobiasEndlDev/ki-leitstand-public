@@ -12,10 +12,12 @@ public static class CmdActions
     public const string LeitstandAsk = "leitstand_ask";
     public const string LocalAiMode = "local_ai_mode";
     public const string PowerHold = "power_hold";
+    public const string BriefingDecision = "briefing_decision";
+    public const string SessionClose = "session_close";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string>(StringComparer.Ordinal)
     {
-        Approval, AgentStop, JobRun, LeitstandAsk, LocalAiMode, PowerHold,
+        Approval, AgentStop, JobRun, LeitstandAsk, LocalAiMode, PowerHold, BriefingDecision, SessionClose,
     };
 }
 
@@ -41,6 +43,7 @@ public static class CmdReasons
     public const string JobPrecondition = "job_precondition";
     public const string RateLimited = "rate_limited";
     public const string NotEnabled = "not_enabled";
+    public const string NotAllowed = "not_allowed";
     public const string HerdrUnavailable = "herdr_unavailable";
     public const string StrataCliFailed = "strata_cli_failed";
     public const string Internal = "internal";
@@ -66,7 +69,8 @@ public sealed record Command(
     IReadOnlyDictionary<string, string>? Params = null,
     string? Question = null,
     string? Mode = null,
-    int? Minutes = null);
+    int? Minutes = null,
+    string? Id = null);
 
 /// <summary>Ergebnis eines Kommandos für <c>herdr/cmd_result/&lt;request_id&gt;</c>.</summary>
 public sealed record CmdOutcome(string Result, string? Reason, string? Detail)
