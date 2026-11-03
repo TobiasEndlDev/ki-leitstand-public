@@ -83,3 +83,31 @@ Tests: Rules 210, Bridge 930, grün. `Rules/`-Diff (PreCheck) weiter freigabepfl
 **B – Doppelter Empfang.** Belegt (Audit, Dateisystem): beide Empfänge haben dieselbe SHA-256 und dieselbe Größe, beide für gruen-basis **und** secret in derselben Sekunde (16:06:24Z, 16:10:29Z), je mit eigener Entprellung und eigenem Sitzungsversuch – es waren zwei vollständige Eingänge aus `Downloads`. Das Archiv `eingang\` enthält aber nur die Dateien vom ersten Empfang; der Ordner wurde um 16:11Z geändert (Datei entfernt), `.abgelehnt` ist leer. Die Bridge liest nach Code und Test weder `eingang\` noch `projects\` ein (nur oberste Ebene von `downloads`), schreibt nichts nach `Downloads` und wiederholt nichts nach Fehlern; der zweite Empfang setzt eine Datei mit gleichem Namen in `Downloads` voraus (erneutes Ablegen, Taildrop-Wiederholung o. Ä.), deren Archivkopie später gelöscht wurde. Die Quelle selbst ist aus den vorhandenen Daten nicht zu belegen. Behoben wird die **Wirkung**: Dieselbe Datei (id + SHA-256) bei Status `warteschlange`/`zur_entscheidung` wird als `duplikat` abgelehnt (nach `.abgelehnt`, kein `verworfen`, kein neuer Lauf, kein Zähler, Nonce bleibt gültig). `fehler`/`abgelehnt` dürfen weiter mit gleicher Datei neu starten. Neu im Audit `briefing_received`: `datei=<Name>` und `quelle_mtime=` – beim nächsten Mal ist die Quelle erkennbar. **Vertragsergänzung nötig:** neuer Ablehnungsgrund `duplikat` in §3 Punkt 4.
 
 Der verworfen-Push von secret (16:10Z) wird so künftig nicht mehr abgeräumt. Tests: Rules 210, Bridge 938, grün.
+
+## Nachtrag 1.2 (Datenklassen-Ausnahmen, `workflow-v1` 1.2 §4.2/§9a)
+
+**Umgesetzt**
+- `Rules/Workflow/Ausnahmen.cs` (neu, rein): `AusnahmenSet.Parse(yaml)` mit `v: 1`, höchstens 20 Einträge, `ausnahme` `^A-[0-9]{1,3}$`, `projekt` id-Muster, `klasse` ∈ {gelb, rot}, `route` ∈ {cloud, gemischt}, `bis` `yyyy-MM-dd`, doppelte YAML-Schlüssel und Datei > 8 KB ungültig. `Empty` = Datei fehlt, `Invalid` = unlesbar/ungültig. Kein I/O, keine Uhr.
+- `PreCheckInput` hat ein letztes, optionales Feld `AusnahmenSet? Ausnahmen` (null = Datei fehlt). Bestehende Aufrufer und Tests bleiben gültig.
+- `PreCheck`: optionales Kopf-Feld `data.ausnahme` (nicht in `A_pflichtfeld`), neuer Prüfpunkt `C_ausnahme`: hinweis „Ausnahme A-1 aktiv bis 2027-03-31“ bei Treffer (ID, `projekt == id`, `klasse`/`route` == Kopf, `bis` ≥ heute UTC), sonst fehler mit Grund (Datei ungültig / kein Eintrag / Eintrag passt nicht oder abgelaufen / Muster). `C_rot_cloud` wird nur bei greifender Ausnahme hinweis. Sonst nichts geändert: `C_secret`, `C_ip`, `C_host`, `C_mac` und der gesperrt-Pfad (§5.1) laufen unverändert (Tests).
+- Bridge: `Workflow/AusnahmenReader.cs` liest `config\ausnahmen.yaml` bei **jeder** Vorprüfung (`WorkflowService`, Pfad `<Root>\config\ausnahmen.yaml`): fehlt → keine Ausnahmen ohne Warnung; Reparse-Point/Symlink, > 8 KB, kein UTF-8, nicht lesbar, ungültig → `Invalid` + Log-Warnung (ohne Dateiinhalt).
+- CLI: `herdr-ha-bridge --vorpruefen <datei> [--register <yaml>] [--ausnahmen <yaml>]` (ohne `--ausnahmen`: keine Ausnahmen).
+- Tests: Rules `AusnahmenTests` (gültig, `bis` heute/gestern, anderes Projekt, falsche Klasse/Route in Eintrag und Kopf, Datei fehlt, 10 ungültige Dateien, > 8 KB, 21 Einträge, doppelte ID, ID-Muster, `data.ausnahme` ohne Eintrag, Ausnahme + `C_secret`/`C_ip`/`C_host`/`C_mac` weiter fehler, Wirkung nur auf `C_rot_cloud`), Bridge `AusnahmenReaderTests` (neu lesen, fehlt, ungültig, zu groß, kein UTF-8, Reparse-Point, CLI). Stand: Rules 240, Bridge 946, grün, danach kein `testhost.exe`. Der Reparse-Test beendet sich still, wenn der Symlink ohne Rechte nicht anlegbar ist (nicht belegt, ob er hier lief).
+
+**Auslegungen (bitte im Vertrag bestätigen)**
+1. Doppelte `ausnahme`-ID in der Datei → Datei ungültig (sonst mehrdeutig). Unbekannte Zusatzfelder werden ignoriert, fehlende Pflichtfelder machen die Datei ungültig.
+2. Eine ungültige Datei macht **die ganze Datei** ungültig, nicht nur den Eintrag.
+3. `data.ausnahme` leer oder keine Zeichenkette → `C_ausnahme` fehler (nicht „nicht gesetzt“).
+4. Setzt der Kopf eine Ausnahme bei `class`/`route`, die der Eintrag nicht deckt (z. B. `gelb`), ist das fehler, auch wenn `C_rot_cloud` gar nicht greift.
+5. „Heute“ = UTC-Datum aus `PreCheckInput.Now`.
+6. Nicht umgesetzt (nicht beauftragt): Anlegen von `config\ausnahmen.yaml`, Beispiel/Install-Skript. Tobias legt die Datei an; die installierte Bridge wurde nicht angefasst.
+
+**Rules-Diff freigabepflichtig** (`PreCheck.cs`, `Ausnahmen.cs`).
+
+### Bewertung `^[a-z][a-z0-9-]{0,25}$` (nur gemeldet, nichts geändert)
+
+Rechnung stimmt: `<id>-koord` ist 6 Zeichen länger als die id, 26 + 6 = 32, und der erste Buchstabe wird Kleinbuchstabe. Als Muster **für `id`** ist das die richtige Korrektur. Zu beachten:
+- **Nur `id`, nicht `repo`/`workspace`.** `PreCheck` (A_id) prüft heute alle drei mit demselben Muster. Der Agentenname leitet sich nur aus `id` ab; `repo` (GitHub-Name) und `workspace` (Herdr-Label) sollten beim alten Muster bleiben, sonst lehnt die Vorprüfung grundlos ab.
+- **Stellen mit dem 40er-Muster** (alle auf `id` umzustellen): `PreCheck.cs` (A_id plus Fehlertext), `WorkflowService` (Dateiname `briefing-<id>.md`, Eingangs-Muster), `WorkflowPolicy` (`AgentSuffix`-Prüfung), `CommandParser` (`briefing_decision.id`), `contracts/cmd.schema.json` und die Tabelle in `workflow-v1` §3/§4.2. `JobCatalog` (32) ist ein eigenes Muster und nicht betroffen.
+- **Was ich nicht belegen kann:** ob herdr außer dem ersten Zeichen und der Länge noch weitere Zeichen einschränkt (z. B. Bindestrich am Ende oder doppelt, `--koord`). Das stützt sich nur auf die Angabe im Auftrag; ein Probe-Aufruf gegen herdr (`agent rename` mit `a1-koord`, `a--b-koord`) wäre vor der Vertragsänderung sinnvoll. Ebenso: Das Ausnahmenbeispiel `haushaltsbuch-angleichung` (23 Zeichen) passt.
+- **Folgen:** Briefings mit Ziffer am Anfang oder > 26 Zeichen werden danach in der Vorprüfung mit `A_id` abgelehnt statt erst beim Sitzungsstart (`invalid_agent_name`) zu scheitern, das ist der gewollte Vorteil. Bereits registrierte Projekte in `projects.yaml` mit solchen ids werden nicht mehr gestartet; Register und Fixtures vorher auf lange/ziffernanfangende ids prüfen. Der Dateiname-Schutz des Eingangs sollte dasselbe Muster nehmen, sonst landet eine zu lange id erst nach dem Eingang im Fehler.

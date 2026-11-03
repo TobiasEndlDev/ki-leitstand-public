@@ -23,7 +23,7 @@ public static class Program
     {
         if (ArgValue(args, "--vorpruefen") is { } briefingFile)
         {
-            return await Workflow.PreCheckCli.RunAsync(briefingFile, ArgValue(args, "--register"), Console.Out, Console.Error, TimeProvider.System)
+            return await Workflow.PreCheckCli.RunAsync(briefingFile, ArgValue(args, "--register"), ArgValue(args, "--ausnahmen"), Console.Out, Console.Error, TimeProvider.System)
                 .ConfigureAwait(false);
         }
 

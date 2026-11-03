@@ -75,6 +75,7 @@ public sealed partial class WorkflowService
     public string EingangDir => Path.Combine(Root, "eingang");
     public string RejectedDir => Path.Combine(EingangDir, ".abgelehnt");
     public string RegisterFile => Path.Combine(Root, "projects.yaml");
+    public string AusnahmenFile => Path.Combine(Root, "config", "ausnahmen.yaml");
     public string SettingsFile => Path.Combine(Root, "config", "workflow.yaml");
     public string PromptFile => Path.Combine(_config.ResolvedDataDir, "prompts", Fixed);
     public string ChecklistFile => Path.Combine(_config.ResolvedDataDir, "briefing-checkliste.md");
@@ -524,7 +525,8 @@ public sealed partial class WorkflowService
 
         var patterns = _patterns ?? HerdrBridge.SecretGuard.SecretPatterns.Load(null, m => _logger.LogWarning("Muster: {Message}", m));
         var result = PreCheck.Run(new PreCheckInput(text, register, labels,
-            t => HerdrBridge.SecretGuard.SecretPatterns.Scan(t, patterns).Count > 0, now, hash));
+            t => HerdrBridge.SecretGuard.SecretPatterns.Scan(t, patterns).Count > 0, now, hash,
+            AusnahmenReader.Read(AusnahmenFile, m => _logger.LogWarning("Ausnahmen: {Message}", m))));
         // N-7/N-9: Junction als Projektordner zuerst prüfen, bevor etwas verworfen oder verändert wird
         var dir = Path.Combine(ProjectsDir, id);
         if (Directory.Exists(dir) && new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))

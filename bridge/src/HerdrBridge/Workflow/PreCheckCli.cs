@@ -6,12 +6,12 @@ using HerdrBridge.SecretGuard;
 namespace HerdrBridge.Workflow;
 
 /// <summary>
-/// <c>HerdrBridge --vorpruefen &lt;datei&gt; [--register &lt;projects.yaml&gt;]</c>: gibt <c>vorpruefung.json</c> auf stdout aus.
+/// <c>HerdrBridge --vorpruefen &lt;datei&gt; [--register &lt;projects.yaml&gt;] [--ausnahmen &lt;ausnahmen.yaml&gt;]</c>: gibt <c>vorpruefung.json</c> auf stdout aus.
 /// Ohne MQTT, ohne Herdr (Workspace-Liste leer), ohne Schreibzugriff.
 /// </summary>
 public static class PreCheckCli
 {
-    public static async Task<int> RunAsync(string file, string? registerFile, TextWriter output, TextWriter error, TimeProvider time)
+    public static async Task<int> RunAsync(string file, string? registerFile, string? ausnahmenFile, TextWriter output, TextWriter error, TimeProvider time)
     {
         byte[] bytes;
         string text;
@@ -44,9 +44,10 @@ public static class PreCheckCli
             register = ProjectRegister.Empty;
         }
 
+        var ausnahmen = ausnahmenFile is null ? AusnahmenSet.Empty : AusnahmenReader.Read(ausnahmenFile, m => error.WriteLine(m));
         var patterns = SecretPatterns.Load(null, m => error.WriteLine(m));
         var result = PreCheck.Run(new PreCheckInput(text, register, [], t => SecretPatterns.Scan(t, patterns).Count > 0, time.GetUtcNow(),
-            Convert.ToHexStringLower(SHA256.HashData(bytes))));
+            Convert.ToHexStringLower(SHA256.HashData(bytes)), ausnahmen));
         await output.WriteLineAsync(result.ToJson()).ConfigureAwait(false);
         return 0;
     }
