@@ -115,6 +115,17 @@ public sealed class SessionDoneTests
         Assert.Equal("a b", SessionDone.Clean("a\u0001 ⁠b"));
     }
 
+    [Fact]
+    public void LeerNachBereinigung_IstUngueltig()
+    {
+        var doc = Valid();
+        doc["push_text"] = "https://boese.example/x";
+        Assert.Equal("leer_nach_bereinigung", Check(doc).Code);
+        doc = Valid();
+        doc["befunde"] = new[] { "​​" };
+        Assert.Equal("leer_nach_bereinigung", Check(doc).Code);
+    }
+
     [Theory]
     [InlineData("gruen", "gruen", "gruen")]
     [InlineData("gruen", "gelb", "gelb")]

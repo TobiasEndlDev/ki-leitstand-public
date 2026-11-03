@@ -166,7 +166,22 @@ public static partial class PreCheck
     private static Regex[] Compile(IReadOnlyList<string> patterns) =>
         patterns.Select(p => new Regex(p, RegexOptions.CultureInvariant | RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1))).ToArray();
 
+    /// <summary>Fail-closed: Jede unerwartete Ausnahme ergibt Rot mit <c>A_kopf</c>, nie eine Ausnahme beim Aufrufer.</summary>
     public static PreCheckResult Run(PreCheckInput input)
+    {
+        try
+        {
+            return RunCore(input);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new PreCheckResult("", "", input.Now, input.Sha256, Ampel.Rot,
+                [new PreCheckPoint("A_kopf", Stufe.Fehler, "Vorprüfung fehlgeschlagen (unerwarteter Inhalt)")],
+                new PreCheckHead(null, null, null, null, null, null));
+        }
+    }
+
+    private static PreCheckResult RunCore(PreCheckInput input)
     {
         var ctx = new Context(input);
         ctx.Lines = SplitLines(input.Text);
@@ -578,7 +593,10 @@ public static partial class PreCheck
                 }
 
                 var block = string.Join('\n', c.Lines.Skip(i).Take(stop - i));
-                c.Phases.Add(new PhaseInfo(int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture), i, block));
+                if (int.TryParse(m.Groups[1].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var phaseNumber))
+                {
+                    c.Phases.Add(new PhaseInfo(phaseNumber, i, block));
+                }
             }
         }
 
@@ -937,7 +955,7 @@ public static partial class PreCheck
         foreach (Match m in IPv4().Matches(line))
         {
             var octets = new[] { m.Groups[1], m.Groups[2], m.Groups[3], m.Groups[4] }
-                .Select(g => int.Parse(g.Value, CultureInfo.InvariantCulture)).ToArray();
+                .Select(g => int.TryParse(g.Value, NumberStyles.None, CultureInfo.InvariantCulture, out var o) ? o : 999).ToArray();
             if (octets.Any(o => o > 255))
             {
                 continue;
@@ -1001,22 +1019,22 @@ public static partial class PreCheck
     [GeneratedRegex(@"^[a-z0-9-]{1,40}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Ids();
 
-    [GeneratedRegex(@"^## (\d+)\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^## ([0-9]+)\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionHeading();
 
-    [GeneratedRegex(@"^## \d+\.", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^## [0-9]+\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionAny();
 
-    [GeneratedRegex(@"^### Phase (\d+)\b", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^### Phase ([0-9]+)\b", RegexOptions.CultureInvariant)]
     private static partial Regex PhaseHeading();
 
-    [GeneratedRegex(@"\*\*Budget:\*\*\s*(\d+(?:[.,]\d+)?)\s*%", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\*\*Budget:\*\*\s*([0-9]+(?:[.,][0-9]+)?)\s*%", RegexOptions.CultureInvariant)]
     private static partial Regex BudgetLine();
 
     [GeneratedRegex(@"^\|[\s:|-]+\|?$", RegexOptions.CultureInvariant)]
     private static partial Regex TableSeparator();
 
-    [GeneratedRegex(@"(?<![\w.])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w-]|\.\d)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?<![\w.])([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})(?![\w-]|\.[0-9])", RegexOptions.CultureInvariant)]
     private static partial Regex IPv4();
 
     [GeneratedRegex(@"(?<![0-9A-Za-z:])(?:[0-9A-Fa-f]{0,4}:){2,7}[0-9A-Fa-f]{0,4}(?![0-9A-Za-z:])", RegexOptions.CultureInvariant)]

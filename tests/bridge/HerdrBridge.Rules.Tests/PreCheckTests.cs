@@ -395,6 +395,35 @@ public sealed class PreCheckTests
         Assert.DoesNotContain(Run(Valid(t => Replace(t, "review: opus", "review: lokal"))).Punkte, p => p.Code == "D_modell");
     }
 
+    // ---- H-1: Robustheit ----
+
+    [Theory]
+    [InlineData("１９２.１６８.1.2")] // Vollbreite Ziffern
+    [InlineData("١٢٣.١.٢.٣")] // arabisch-indisch
+    public void UnicodeZiffern_WerfenNicht(string line)
+    {
+        var r = Run(Valid(t => Replace(t, "Text.\n## 2.", line + "\n## 2.")));
+        Assert.NotNull(r.Ampel);
+        Assert.DoesNotContain(r.Punkte, p => p.Text.Contains("fehlgeschlagen", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void RiesigePhasennummer_WirftNicht()
+    {
+        var r = Run(Valid(t => Replace(t, "### Phase 1", "### Phase 99999999999999999999")));
+        Assert.NotNull(r.Ampel);
+        Assert.DoesNotContain(r.Punkte, p => p.Text.Contains("fehlgeschlagen", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void UnerwarteteAusnahme_IstRotMitA_kopf()
+    {
+        var r = Run(Valid(), secret: _ => throw new InvalidOperationException("boom"));
+        Assert.Equal("rot", r.Ampel);
+        Expect(r, "A_kopf", "fehler");
+        Assert.DoesNotContain("boom", r.ToJson(), StringComparison.Ordinal);
+    }
+
     // ---- Form ----
 
     [Fact]

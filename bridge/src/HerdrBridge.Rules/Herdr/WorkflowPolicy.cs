@@ -192,15 +192,10 @@ public sealed partial class WorkflowPolicy
 
     internal bool PromptAllowed(string target, string text)
     {
-        if (!target.EndsWith(AgentSuffix, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        var id = target[..^AgentSuffix.Length];
+        // M-1: Ziel ist die eigene pane_id (nie ein Name); der Text muss zur id dieser Pane gehören.
         lock (_gate)
         {
-            return IsValidId(id) && _panes.ContainsValue(id) && _prompts.TryGetValue(id, out var expected)
+            return _panes.TryGetValue(target, out var id) && _prompts.TryGetValue(id, out var expected)
                 && string.Equals(expected, text, StringComparison.Ordinal);
         }
     }

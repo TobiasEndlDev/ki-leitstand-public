@@ -114,14 +114,16 @@ public sealed class WorkflowPolicyTests
     {
         Prepared();
         _wf.SetPrompt("demo", "Text demo Ende");
-        Ok("agent.prompt", P(("target", Name), ("text", "Text demo Ende")));
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende "))); // nicht byte-gleich
-        No("agent.prompt", P(("target", Name), ("text", "text demo ende")));
-        No("agent.prompt", P(("target", "other-koord"), ("text", "Text demo Ende"))); // fremde Sitzung
-        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende")));
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"), ("wait", null)));
+        Ok("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"))); // M-1: Ziel ist die eigene pane_id
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende "))); // nicht byte-gleich
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "text demo ende")));
+        No("agent.prompt", P(("target", "w1:p1"), ("text", "Text demo Ende"))); // fremde Pane
+        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"))); // Name als Ziel nicht mehr
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"), ("wait", null)));
+        _wf.AddPane("w9:p2", "anders"); // Text einer anderen id passt nicht zu dieser Pane
+        No("agent.prompt", P(("target", "w9:p2"), ("text", "Text demo Ende")));
         _wf.RemovePane("w9:p1");
-        No("agent.prompt", P(("target", Name), ("text", "Text demo Ende"))); // Pane nicht mehr eigen
+        No("agent.prompt", P(("target", "w9:p1"), ("text", "Text demo Ende"))); // Pane nicht mehr eigen
     }
 
     [Fact]

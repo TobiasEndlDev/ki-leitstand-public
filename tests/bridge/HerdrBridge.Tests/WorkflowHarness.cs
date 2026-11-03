@@ -21,7 +21,8 @@ internal sealed class ScriptedHerdr : IHerdrTransport
     public ConcurrentQueue<(string Method, string Params)> Calls { get; } = new();
     public List<(string Id, string Label)> Workspaces { get; } = [("w1", "leitstand")];
     public Dictionary<string, string> Agents { get; } = [];
-    public HashSet<string> Panes { get; } = [];
+    public Dictionary<string, string> Panes { get; } = []; // pane_id -> workspace_id
+    public Dictionary<string, string> Names { get; } = []; // pane_id -> Agentname
     public string StartStatus { get; set; } = "idle";
     private int _next = 10;
 
@@ -45,18 +46,21 @@ internal sealed class ScriptedHerdr : IHerdrTransport
         switch (method)
         {
             case "session.snapshot":
+                var panes = string.Join(',', Panes.Select(q => $"{{\"pane_id\":\"{q.Key}\",\"workspace_id\":\"{q.Value}\",\"tab_id\":\"t\"}}"));
+                var agents = string.Join(',', Agents.Select(q => $"{{\"pane_id\":\"{q.Key}\",\"workspace_id\":\"{Panes.GetValueOrDefault(q.Key, "w")}\",\"tab_id\":\"t\",\"name\":\"{Names.GetValueOrDefault(q.Key, "x")}\",\"agent_status\":\"{q.Value}\"}}"));
                 var ws = string.Join(',', Workspaces.Select((w, i) => $"{{\"workspace_id\":\"{w.Id}\",\"number\":{i + 1},\"label\":\"{w.Label}\"}}"));
-                return Ok("{\"type\":\"session_snapshot\",\"snapshot\":{\"protocol\":22,\"workspaces\":[" + ws + "],\"tabs\":[],\"panes\":[],\"agents\":[]}}");
+                return Ok("{\"type\":\"session_snapshot\",\"snapshot\":{\"protocol\":22,\"workspaces\":[" + ws + "],\"tabs\":[],\"panes\":[" + panes + "],\"agents\":[" + agents + "]}}");
             case "workspace.create":
                 var wid = "w" + _next++;
                 Workspaces.Add((wid, p.GetProperty("label").GetString()!));
                 return Ok("{\"type\":\"workspace_info\",\"workspace\":{\"workspace_id\":\"" + wid + "\",\"number\":2,\"label\":\"workflow\"}}");
             case "pane.split":
                 var pane = p.GetProperty("workspace_id").GetString() + ":p" + _next++;
-                Panes.Add(pane);
+                Panes[pane] = p.GetProperty("workspace_id").GetString()!;
                 return Ok("{\"type\":\"pane_info\",\"pane\":{\"pane_id\":\"" + pane + "\",\"workspace_id\":\"w\",\"tab_id\":\"t\"}}");
             case "agent.start":
                 Agents[p.GetProperty("pane_id").GetString()!] = StartStatus;
+                Names[p.GetProperty("pane_id").GetString()!] = p.GetProperty("name").GetString()!;
                 return Ok("{\"type\":\"agent_started\",\"agent\":{\"pane_id\":\"x\",\"workspace_id\":\"w\",\"tab_id\":\"t\"},\"argv\":[]}");
             case "agent.get":
                 var t = p.GetProperty("target").GetString()!;
@@ -65,7 +69,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
                     : Err("agent_not_found");
             case "pane.get":
                 var pid = p.GetProperty("pane_id").GetString()!;
-                return Panes.Contains(pid)
+                return Panes.ContainsKey(pid)
                     ? Ok("{\"type\":\"pane_info\",\"pane\":{\"pane_id\":\"" + pid + "\",\"workspace_id\":\"w\",\"tab_id\":\"t\"}}")
                     : Err("pane_not_found");
             case "agent.read":
@@ -73,6 +77,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
             case "pane.close":
                 var closed = p.GetProperty("pane_id").GetString()!;
                 Panes.Remove(closed);
+                Names.Remove(closed);
                 Agents.Remove(closed);
                 return Ok("{\"type\":\"ok\"}");
             default:
@@ -259,7 +264,7 @@ internal sealed class WorkflowHarness : IAsyncDisposable
         {
             Directory.Delete(Dir, recursive: true);
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
     }

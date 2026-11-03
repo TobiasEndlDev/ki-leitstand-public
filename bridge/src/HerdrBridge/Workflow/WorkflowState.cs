@@ -73,18 +73,40 @@ public sealed class WorkflowStateStore(string file)
 
     public string File => file;
 
-    public WorkflowStateFile Load()
+    /// <summary>N-8: Unlesbare Datei wird als <c>.defekt-&lt;ts&gt;</c> gesichert; die <c>.tmp</c> dient als Rückfall.</summary>
+    public WorkflowStateFile Load(out bool damaged)
     {
-        try
+        damaged = false;
+        foreach (var candidate in new[] { file, file + ".tmp" })
         {
-            if (System.IO.File.Exists(file))
+            try
             {
-                return JsonSerializer.Deserialize<WorkflowStateFile>(System.IO.File.ReadAllText(file, Encoding.UTF8), Options) ?? new WorkflowStateFile();
+                if (System.IO.File.Exists(candidate))
+                {
+                    var state = JsonSerializer.Deserialize<WorkflowStateFile>(System.IO.File.ReadAllText(candidate, Encoding.UTF8), Options);
+                    if (state is not null)
+                    {
+                        return state;
+                    }
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // nächster Kandidat
             }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+
+        if (System.IO.File.Exists(file))
         {
-            // unlesbarer Zustand: leer beginnen (Sitzungen wären ohnehin nicht mehr zuzuordnen)
+            damaged = true;
+            try
+            {
+                System.IO.File.Move(file, file + ".defekt-" + DateTime.UtcNow.ToString("yyyyMMdd'T'HHmmss'Z'", System.Globalization.CultureInfo.InvariantCulture), overwrite: true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // Sicherung nicht möglich: trotzdem leer beginnen
+            }
         }
 
         return new WorkflowStateFile();

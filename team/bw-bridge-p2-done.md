@@ -34,3 +34,15 @@ Branch `bridge-dev`, nichts gepusht, nicht nach main gemergt. Geändert nur in `
 - Echter Herdr-/MQTT-Lauf nicht gemacht (Auftrag: nur Fakes). HA-Seite (Push, Aktionen) nicht Teil.
 - `Rules/`-Diff braucht Tobias' Freigabe.
 - Hinweis: Hängende Testläufe wegen `working`-Fake (Endlosschleife) waren die Ursache des Commit-Limit-Absturzes; Harness ist behoben (`Working` statt `StartStatus`).
+
+## Nachtrag: Review-Korrekturen (review/bw-p2.md)
+
+Umgesetzt, ohne Vertragsänderung:
+- **H-1:** Ziffern-Regexe in PreCheck/SessionDone nur noch `[0-9]`, `int.TryParse`; `PreCheck.Run` fail-closed (jede Ausnahme → rot, `A_kopf` „Vorprüfung fehlgeschlagen“). Im Eingang läuft die Vorprüfung jetzt **vor** Verwerfen, `ArchiveOld`, Verschieben und Kopieren.
+- **H-2:** Vor `esc`, `pane.close`, „lebt noch“ und `session_close` prüft die Bridge frisch aus dem Snapshot: Pane liegt im Workspace mit Label `workflow`, ein Agent darin heißt `<id>-koord`. Sonst gilt die Sitzung als `abgebrochen` und die Pane wird nie angefasst. Nach einem Neustart nimmt die Policy gespeicherte Panes erst nach dieser Prüfung als eigene an.
+- **M-1:** `agent.prompt` geht an die eigene `pane_id`; die Policy verlangt `OwnsPane` und den Text zur id dieser Pane (Name als Ziel ist abgelehnt). Vertragsstelle §5.5/§5.2 Schritt 5 sollte entsprechend präzisiert werden (Ziel = Pane).
+- **N-2:** `ergebnis` ≠ `fertig` ergibt mindestens gelb. **N-4:** Workflow-Esc über `HerdrClient.SendWorkflowEscAsync` (nur `OwnsPane`), `agent_stop` unverändert. **N-5:** Leer nach Bereinigung → `session-done.json` ungültig (`leer_nach_bereinigung`). **N-7:** Hardlink (Linkanzahl > 1) und Junction als Projektordner → Ablehnung `link`. **N-8:** unlesbares `state.json` → Sicherung `.defekt-<ts>`, `.tmp` als Rückfall, `workflow_notice` `fehler`.
+
+Nicht umgesetzt (wartet auf Tobias/Vertrag): M-2, M-3, N-1, N-3. N-6 hingenommen.
+
+Tests: Rules 166, Bridge 910, alle grün (`--blame-hang-timeout 60s`, einzeln). Neu u. a. Vollbreite-/arabische Ziffern, riesige Phasennummer, Prüfer-Ausnahme, gleiche `pane_id` in anderem Workspace, fremder Agentname, Neustart mit fremder Pane, `session_close` auf fremde Pane, Prompt-Ziel, Hardlink/Junction, defektes `state.json`. Der `Rules/`-Diff (PreCheck, SessionDone, WorkflowPolicy) braucht weiter Tobias' Freigabe.

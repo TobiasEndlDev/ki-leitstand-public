@@ -63,6 +63,10 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
     public Task SendEscAsync(string paneId, CancellationToken ct) =>
         RequestAsync(HerdrMethods.AgentSendKeys, new Dictionary<string, object?> { ["target"] = paneId, ["keys"] = new[] { "esc" } }, ct);
 
+    /// <summary>Workflow-Abbruch (Zeitlimit): Esc nur an eine Pane, die die Policy als eigene Sitzung kennt (N-4). <c>agent_stop</c> bleibt unverändert.</summary>
+    public Task SendWorkflowEscAsync(string paneId, CancellationToken ct) =>
+        Workflow?.OwnsPane(paneId) == true ? SendEscAsync(paneId, ct) : throw new HerdrMethodNotAllowedException("agent.send_keys (fremde Pane)");
+
     /// <summary>Neue Pane im Workspace, ohne Fokus, Arbeitsordner = workdir des Jobs. Liefert die neue Pane-ID.</summary>
     public async Task<string> SplitPaneAsync(string workspaceId, string cwd, CancellationToken ct)
     {

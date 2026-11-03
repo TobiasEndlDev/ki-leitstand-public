@@ -139,8 +139,14 @@ public static partial class SessionDone
                 return Fail("ts");
             }
 
+            var cleanPush = Clean(push);
+            if (cleanPush.Length == 0 || cleanBefunde.Any(b => b.Length == 0))
+            {
+                return Fail("leer_nach_bereinigung"); // N-5: nie ein leerer Push
+            }
+
             return new SessionDoneResult(
-                new SessionDoneData(ergebnis, ampel, Clean(push), cleanBefunde, planElement.GetBoolean(), ts), null);
+                new SessionDoneData(ergebnis, ampel, cleanPush, cleanBefunde, planElement.GetBoolean(), ts), null);
         }
     }
 
@@ -186,6 +192,6 @@ public static partial class SessionDone
 
     private static SessionDoneResult Fail(string code) => new(null, code);
 
-    [GeneratedRegex(@"^\d{4}-\d{2}-\d{2}[Tt]\d{2}:\d{2}:\d{2}(\.\d{1,9})?([Zz]|[+-]\d{2}:\d{2})\z", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?([Zz]|[+-][0-9]{2}:[0-9]{2})\z", RegexOptions.CultureInvariant)]
     private static partial Regex IsoWithZone();
 }
