@@ -22,6 +22,7 @@ public sealed record PreCheckHead(string? DataClass, string? Ha, string? Interne
 /// <summary>Eingaben der Vorprüfung. Alles kommt vom Aufrufer (kein I/O, keine Uhr).</summary>
 /// <param name="WorkspaceLabels">Herdr-Labels; null = Herdr nicht erreichbar (<c>B_workspace</c> nicht geprüft).</param>
 /// <param name="Register">null = Register unlesbar bzw. <c>v</c> ≠ 0 (<c>B_register</c>).</param>
+/// <param name="Ausnahmen">Datenklassen-Ausnahmen (§9a, 1.2); null = Datei fehlt = keine Ausnahmen.</param>
 /// <param name="HasSecret">Secret-Muster von herdr-secret-guard (gleiche Bibliothek, gleiche Musterdatei).</param>
 public sealed record PreCheckInput(
     string Text,
@@ -29,7 +30,8 @@ public sealed record PreCheckInput(
     IReadOnlyCollection<string>? WorkspaceLabels,
     Func<string, bool> HasSecret,
     DateTimeOffset Now,
-    string Sha256);
+    string Sha256,
+    AusnahmenSet? Ausnahmen = null);
 
 public sealed record PreCheckResult(string Id, string Title, DateTimeOffset Ts, string Sha256, string Ampel,
     IReadOnlyList<PreCheckPoint> Punkte, PreCheckHead Kopf)
@@ -481,7 +483,8 @@ public static partial class PreCheck
         var idErrors = new List<string>();
         foreach (var key in new[] { "id", "repo", "workspace" })
         {
-            if (YamlValue.TryGet(head, key, out var v) && v is not null && !(v is string s && Ids().IsMatch(s)))
+            var pattern = key == "id" ? ProjectIds() : Ids(); // id: herdr-Agentenname <id>-koord (1.2)
+            if (YamlValue.TryGet(head, key, out var v) && v is not null && !(v is string s && pattern.IsMatch(s)))
             {
                 idErrors.Add(key);
             }
@@ -489,11 +492,11 @@ public static partial class PreCheck
 
         if (idErrors.Count > 0)
         {
-            c.Add("A_id", Stufe.Fehler, "Wert nach ^[a-z0-9][a-z0-9-]{0,39}$ ungültig: " + string.Join(", ", idErrors));
+            c.Add("A_id", Stufe.Fehler, "Wert ungültig (id nach ^[a-z][a-z0-9-]{0,25}$, repo/workspace nach ^[a-z0-9][a-z0-9-]{0,39}$): " + string.Join(", ", idErrors));
         }
 
         var rawId = YamlValue.Str(head, "id");
-        c.Id = rawId is not null && Ids().IsMatch(rawId) ? rawId : null;
+        c.Id = rawId is not null && ProjectIds().IsMatch(rawId) ? rawId : null;
         c.Title = Sanitize(YamlValue.Str(head, "title") ?? "", 60);
 
         // D_modell
@@ -514,9 +517,17 @@ public static partial class PreCheck
         c.Kopf = new PreCheckHead(c.DataClass, c.Ha, c.Internet, c.TotalPct, adminCount, portCount);
 
         // C_rot_cloud, C_kombination
+        var ausnahme = CheckAusnahme(c, data);
         if (c.DataClass == "rot" && c.Route == "cloud")
         {
-            c.Add("C_rot_cloud", Stufe.Fehler, "data.class rot mit data.route cloud");
+            if (ausnahme is not null)
+            {
+                c.Add("C_rot_cloud", Stufe.Hinweis, "data.class rot mit data.route cloud, gedeckt durch Ausnahme " + ausnahme.Id);
+            }
+            else
+            {
+                c.Add("C_rot_cloud", Stufe.Fehler, "data.class rot mit data.route cloud");
+            }
         }
 
         if (c.Internet == "runtime" && c.Ha == "write")
@@ -538,6 +549,39 @@ public static partial class PreCheck
         {
             c.Add("C_kombination", Stufe.Hinweis, $"capabilities.admin_steps nicht leer ({adminCount})");
         }
+    }
+
+    /// <summary>
+    /// §4.2 <c>C_ausnahme</c> (1.2): nur wenn <c>data.ausnahme</c> gesetzt ist. Liefert die greifende Ausnahme, sonst null.
+    /// Wirkt allein auf <c>C_rot_cloud</c>; <c>C_secret</c>, <c>C_ip</c>, <c>C_host</c>, <c>C_mac</c> bleiben unberührt.
+    /// </summary>
+    private static DatenAusnahme? CheckAusnahme(Context c, IDictionary<object, object>? data)
+    {
+        if (data is null || !YamlValue.TryGet(data, "ausnahme", out var raw))
+        {
+            return null;
+        }
+
+        var set = c.Input.Ausnahmen ?? AusnahmenSet.Empty;
+        if (raw is not string id || !AusnahmenSet.IsValidId(id))
+        {
+            c.Add("C_ausnahme", Stufe.Fehler, "data.ausnahme nach ^A-[0-9]{1,3}$ ungültig");
+            return null;
+        }
+
+        var today = DateOnly.FromDateTime(c.Input.Now.UtcDateTime);
+        var found = set.Find(id, c.Id, c.DataClass, c.Route, today);
+        if (found is null)
+        {
+            var grund = !set.Valid ? "ausnahmen.yaml unlesbar oder ungültig"
+                : !set.Eintraege.Any(e => e.Id == id) ? "kein Eintrag in ausnahmen.yaml"
+                : "Eintrag passt nicht (Projekt, Klasse, Route oder abgelaufen)";
+            c.Add("C_ausnahme", Stufe.Fehler, $"Ausnahme {id} nicht gültig: {grund}");
+            return null;
+        }
+
+        c.Add("C_ausnahme", Stufe.Hinweis, $"Ausnahme {found.Id} aktiv bis {found.Bis.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}");
+        return found;
     }
 
     // ------------------------------------------------------------------ Struktur (Abschnitte, Phasen)
@@ -1131,6 +1175,9 @@ public static partial class PreCheck
 
     [GeneratedRegex(@"^[a-z0-9][a-z0-9-]{0,39}\z", RegexOptions.CultureInvariant)]
     private static partial Regex Ids();
+
+    [GeneratedRegex(@"^[a-z][a-z0-9-]{0,25}\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ProjectIds();
 
     [GeneratedRegex(@"^## ([0-9]+)\.", RegexOptions.CultureInvariant)]
     private static partial Regex SectionHeading();
