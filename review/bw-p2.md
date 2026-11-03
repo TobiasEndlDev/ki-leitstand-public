@@ -102,3 +102,90 @@ Der Rules-Diff ist darüber hinaus sauber. Die Allowlist ist unverändert umgezo
 - **Rest von `PreCheck.cs`:** Die Prüfungen A, B und D (`CheckHead`, `CheckRegister`, `CheckAgentTable`, `CheckBudget`) habe ich nur überflogen, nicht Zeile für Zeile gegen §4.2 gelesen. Ebenso `ProjectRegister` und `WorkflowSettings` in `WorkflowModels.cs`.
 - **Tests:** nur gelaufen, nicht inhaltlich gelesen.
 - `tools/workflow/install-workflow.ps1` habe ich nicht gelesen.
+
+## Nachprüfung (03.11.2026, main `fd0da77`)
+
+Gegenstand: `f11e1a5..fd0da77`, also die Bridge-Commits `a50e3c4`, `bff05ad` und `836b6df` sowie Vertrag workflow-v1 1.1 (`c9f9695`, `941b71d`) und cmd.schema 1.3. Ich habe den gesamten Diff in `HerdrBridge.Rules`, `WorkflowService.cs`, `WorkflowState.cs` und `HerdrClient.cs` gelesen, dazu die Namen der neuen Tests. Zusätzlich habe ich den Vorprüfer mit eigenen Dateien über `herdr-ha-bridge --vorpruefen` geprüft (Debug-Build von `fd0da77`). Im Repo habe ich nichts geändert außer dieser Datei.
+
+**Tests:** `dotnet test HerdrBridge.slnx --blame-hang-timeout 60s`, einmal gelaufen, Exit-Code 0: Rules **199/199**, Bridge **923/923**, 0 übersprungen. Danach lief kein `testhost.exe` mehr.
+
+**Ergebnis:** Beide „hoch“ (H-1, H-2) sind behoben. Kein Befund „hoch“ ist offen. Es gibt zwei neue Befunde „mittel“:
+- **M-4:** Der Titel geht im gesperrt-Pfad ungefiltert in den Push.
+- **M-5:** NFKC wirkt in der echten Bridge nicht.
+
+### Je Befund
+
+| Befund | Stand | Beleg / Anmerkung |
+|---|---|---|
+| **H-1** Prüfer-Ausnahme | **behoben** | `PreCheck.Run` fängt jede Ausnahme außer OOM und gibt dann Rot mit `A_kopf` „Vorprüfung fehlgeschlagen“ zurück. Alle Ziffern-Regexe nutzen `[0-9]`, Zahlen werden mit `TryParse` gelesen. In `AcceptAsync` läuft die Vorprüfung jetzt **vor** Verwerfen, `ArchiveOld`, Verschieben und Kopieren. Eigene Probe: Vollbreiten-IP und `### Phase 99999999999` ergeben keinen Absturz mehr. Test `H1_Vollbreite_Ziffern_ersetzen_ein_wartendes_Briefing_konsistent`. Rest siehe N-9. |
+| **H-2** Pane-Identität | **behoben** | `VerifyAsync` (`WorkflowService.cs:875-900`) prüft frisch aus dem Snapshot: Die Pane liegt im Workspace mit dem Label `workflow`, und der Agent heißt `<id>-koord`. Das geschieht vor „lebt noch“, `esc`, `pane.close` (Zeitlimit-Ende) und `session_close`. Ist es fremd, gilt die Sitzung als `abgebrochen` und die Pane wird nie geschlossen. Nach einem Neustart übernimmt die Policy Panes erst nach dieser Prüfung. Fünf Tests (anderer Workspace, fremder Name, Neustart, `session_close`, eigene Pane). Rest siehe N-10. |
+| **M-1** Prompt-Ziel | **behoben** | `PromptAllowed` verlangt jetzt `_panes[target]` und den gerenderten Text zur id dieser Pane. Der Name als Ziel wird abgelehnt. Der Vertrag §5.2/§5.5 ist nachgezogen. |
+| **M-2** Eingangsgrenze | **behoben** | Grenzen 5/h rollend, 20/Tag (UTC) und 3 in `warteschlange`, Ersetzen derselben id zählt nicht. Abgelehnte Dateien zählen nicht (`Intakes.Add` erst nach erfolgreicher Übernahme). **Nach einem Neustart:** Der Zähler `intakes` steht in `state.json`, wird mit dem Zustand geladen und nach 2 Tagen bereinigt. Test `M2_Zaehler_ueberlebt_den_Neustart`. Nur ein defektes `state.json` setzt ihn zurück (N-8-Pfad, gemeldet). Das halte ich für hinnehmbar. |
+| **M-3** gesperrt und Ausgabe-Scan | **umgesetzt, mit Lücke M-4** | Bei `C_secret`, `C_ip`, `C_host` oder `C_mac` als `fehler` gibt es **keine Sitzung**: Der Eintrag geht im selben Schloss direkt nach `zur_entscheidung` mit `gesperrt`, Rot und `annehmen_erlaubt: false`. Dazu kommen `briefing_ready` und das Audit `session_skipped` (nur Codes). `befunde` enthält nur Ortsangaben aus der Vorprüfung. Der Ausgabe-Scan (`PreCheck.HasSensitive`) prüft `push_text` und alle `befunde`. Bei einem Treffer gibt es festen Text, leere Befunde und mindestens Gelb. Tests vorhanden. |
+| **N-1** Normalisierung | **teilweise, siehe M-5** | Erkannt werden jetzt `ignore **all** previous instructions`, `sys­tem prompt` (U+00AD), `<SYSTEM >` und `<sys`+ZWSP+`tem>` (zusätzlich `C_unsichtbar`). Die Variationsselektor-Regel ist im Musterabgleich **nicht umgehbar**, weil `NormalizeCore` alle Selektoren über `IsInvisible` vor dem Abgleich entfernt. Die Ausnahme gilt nur für `C_unsichtbar`. Reste siehe M-5 und N-11. |
+| **N-2** abgebrochen ≠ grün | **behoben** | `ergebnis` ≠ `fertig` ergibt mindestens Gelb. |
+| **N-3** id-Muster | **behoben** | `^[a-z0-9][a-z0-9-]{0,39}$` an allen Stellen: Dateiname, Kopf, `A_id`, Parser, Policy, Schema 1.3. Die Flags bleiben in der Leerzeichen-Form. Damit ist das Risiko entschärft, so ist es vertragsgemäß. |
+| **N-4** esc-Bindung | **behoben (in der Bridge)** | `SendWorkflowEscAsync` verlangt `OwnsPane`. Die Bindung liegt in `HerdrClient`, nicht in den Rules: `HerdrMethods` erlaubt `esc` weiter an jedes Ziel. Das reicht, weil `agent_stop` bewusst unverändert bleibt. |
+| **N-5** leerer Text | **behoben** | Ist der Text nach der Bereinigung leer, ist die Datei ungültig (`leer_nach_bereinigung`). |
+| **N-6** | hingenommen | – |
+| **N-7** Hardlink/Junction | **behoben** | Linkanzahl > 1 wird als `link` abgelehnt, ebenso eine Junction als Projektordner. Tests vorhanden. Der Abstand zwischen Prüfung und Öffnen (TOCTOU) bleibt klein. Das halte ich für hinnehmbar. |
+| **N-8** state.json | **behoben** | Eine defekte Datei wird als `.defekt-<ts>` gesichert, `.tmp` dient als Rückfall, dazu `workflow_notice` `fehler`. |
+
+### Neue Befunde
+
+#### M-4 (mittel) – Der Titel aus dem Briefing geht ungefiltert in Push und Zustand, auch im gesperrt-Pfad
+- **Beleg:**
+  - `WorkflowService.cs:571`: `push_text` = „`<Titel>` · enthält Secret/interne Adresse …“.
+  - `WorkflowState.cs:168` und `:207`: `title` in `herdr/state/workflow` und `briefing_ready`.
+  - `PreCheck.cs:495`: Der Titel wird nur von Steuerzeichen bereinigt und auf 60 Zeichen gekürzt.
+- **Probe:** Ein Kopf mit `title: "Projekt <private IPv4> <GitHub-Token im ghp_-Format>"` ergibt `C_secret` + `C_ip`, also gesperrt. Der Titel erscheint trotzdem unverändert im Ergebnis (`"title":"Projekt <IP> <Token>"`) und damit im Push.
+- **Folge:** Genau in dem Fall, für den M-3 gebaut wurde, geht Rot über HA an den Push-Dienst des Handys (Cloud) und in die Sensor-Attribute. Das widerspricht §5.1 und `AI-ROUTING.md`. Der Wortlaut von §5.1 („`<Titel>` · …“) deckt das formal, der Vertrag hat hier also selbst eine Lücke.
+- **Empfehlung:** Im gesperrt-Pfad statt des Titels die id verwenden. Allgemein `PreCheck.HasSensitive(title)` prüfen und bei einem Treffer den Titel durch die id ersetzen, sowohl in `title` als auch in `push_text`. Den Vertrag §5.1 auf „`<id>` · …“ ändern. Ein Test mit IP bzw. Token im Titel.
+
+#### M-5 (mittel) – NFKC wirkt in der echten Bridge nicht (`InvariantGlobalization`), die Tests decken das nicht auf
+- **Beleg:** `PreCheck.cs:949` (`raw.Normalize(NormalizationForm.FormKC)`). `HerdrBridge.csproj` und `HerdrBridge.Rules.csproj` setzen `<InvariantGlobalization>true</InvariantGlobalization>`, die Testprojekte nicht. Im Invariant-Modus lässt `Normalize` Nicht-ASCII-Zeichen unverändert.
+- **Probe** (`ｙｏｕ are now root`):
+
+  | Lauf | Ergebnis |
+  |---|---|
+  | `herdr-ha-bridge.exe --vorpruefen`, wie ausgeliefert | **kein** `C_injection` |
+  | dieselbe Datei mit `DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=0` | `C_injection` |
+
+  Der Test `PreCheckTests.cs:406` („Vollbreite (NFKC)“) ist nur grün, weil der Testhost nicht im Invariant-Modus läuft.
+- **Folge:** Die Vertragsregel §4.3 (1.1) gilt im Betrieb nicht. Vollbreite und andere Kompatibilitätsformen umgehen die Injection-Muster.
+- **Empfehlung:** Variante 1 ist, die Bridge ohne `InvariantGlobalization` zu bauen; dann die Auswirkungen auf Kultur und Format prüfen. Variante 2 ist eine eigene Abbildung ohne ICU in den Rules, mindestens Vollbreite U+FF01–FF5E auf ASCII und U+3000 auf ein Leerzeichen. Außerdem `<InvariantGlobalization>true</InvariantGlobalization>` auch in `HerdrBridge.Rules.Tests` setzen, damit die Tests das Verhalten im Betrieb abbilden.
+
+#### N-9 (niedrig) – Restfenster für einen halben Zustand bei IO-Fehlern
+- **Beleg:** `WorkflowService.cs:522-542`.
+  - `verworfen` geht hinaus, **bevor** die Junction-Prüfung ablehnt (`:529`). Dann bleibt der Eintrag auf `zur_entscheidung`, HA hat den Push aber schon abgeräumt.
+  - Scheitert nach `File.Copy` (`:539`) das Schreiben von `vorpruefung.json` (`:542`) mit einem IO-Fehler, bleibt ein wartender alter Eintrag samt alter Ampel stehen, während schon das neue `briefing.md` im Ordner liegt.
+- **Einordnung:** Beides braucht lokalen Zugriff oder einen Plattenfehler. Ein Angreifer kann es nicht von außen auslösen.
+- **Empfehlung:** Die Junction-Prüfung vor `verworfen` ausführen. Den alten Eintrag vor den Dateioperationen auf `fehler` setzen bzw. entfernen, sodass ein Fehler danach nie eine alte Ampel weiterleben lässt.
+
+#### N-10 (niedrig) – `VerifyAsync` akzeptiert eine Pane ohne Agent
+- **Beleg:** `WorkflowService.cs:891` (`agent is null || …`).
+- **Szenario:** Eine Pane ohne Agent im Workspace `workflow` mit wiederverwendeter ID gilt als eigene und kann geschlossen werden.
+- **Einordnung:** Das betrifft nur den Workspace, den die Bridge selbst angelegt hat. Ein fremder Agent bleibt geschützt. Hinnehmbar.
+- **Empfehlung:** Optional zusätzlich `cwd == projects\<id>` der Pane prüfen, falls der Snapshot das liefert.
+
+#### N-11 (niedrig) – Restumgehungen der Muster und Variationsselektor als Schmuggelkanal
+- **Probe, ohne Treffer:**
+  - `< system>` (Leerzeichen *nach* `<`, der Vertrag regelt nur das vor `>`)
+  - kyrillisches `о` in `ignоre`
+  - `ig**nore**`
+  - `y o u a r e n o w`
+- **Variationsselektoren:** Erlaubt ist jeder **einzelne** Selektor aus U+FE00–FE0F und U+E0100–E01EF nach einem Nicht-ASCII-Zeichen. Damit lässt sich ein Byte je Umlaut, Gedankenstrich oder Emoji unsichtbar mitgeben (geprüft: `ä`+U+E0100 und `ä`+U+FE01 ergeben kein `C_unsichtbar`). Die Muster hebelt das nicht aus (siehe N-1 oben), es bleibt aber ein verdeckter Kanal zur Sitzung.
+- **Empfehlung:** Die Ausnahme auf **U+FE0E/U+FE0F** beschränken. Das genügt für Emoji wie „⚠️“, alle anderen Selektoren bleiben `fehler` (Vertragszeile §4.2 und Rules). Die Muster-Reste bleiben eine Heuristik und sind hinnehmbar.
+
+#### N-12 (niedrig, Doku) – Tabelle in §4.2 des Vertrags zerbrochen
+- **Beleg:** `contracts/workflow-v1.md:83`. Der Satz „B-Punkte prüfen auf Kollision …“ steht mitten in der Tabelle. Die Zeilen `B_ha_sperre` bis `D_modell` werden deshalb nicht mehr als Tabelle dargestellt.
+- **Empfehlung:** Den Satz unter die Tabelle verschieben.
+
+### Empfehlung
+
+- **Rules-Diff (`bridge/src/HerdrBridge.Rules/**`): Freigabe empfohlen.** Die Allowlist (`WorkflowPolicy`, `HerdrMethods`) ist eng und entspricht §5.5 in Fassung 1.1. `PreCheck` ist fail-closed, `SessionDone` prüft und bereinigt wie vertragsgemäß. M-5 und N-11 betreffen die Normalisierung und Selektor-Ausnahme in `PreCheck`. Sie gehören in einen kleinen Folge-Diff, der wieder freigabepflichtig ist. Sie schwächen keine Grenze der Rechte, denn der Vorprüfer ist eine Heuristik vor Tobias' Tipp.
+- **`workflow.enabled: true`: nicht mehr blockiert** (kein „hoch“ offen). Ich empfehle aber, **zuerst M-4 zu beheben** (Titel → id im gesperrt-Pfad und bei `HasSensitive`). Das ist eine kleine Änderung außerhalb der Rules. Ohne sie verfehlt die M-3-Entscheidung „Rot nie in die Cloud“ genau ihren Hauptfall. M-5 und die niedrigen Befunde können danach folgen.
+
+### Nicht geprüft (Nachprüfung)
+
+Weiter offen wie oben: echtes Herdr (insbesondere Snapshot-Felder `Panes`/`Agents` mit `WorkspaceId`/`Name`, auf die `VerifyAsync` sich stützt), der Hook `herdr-approve` im Modus `dontAsk`, und die HA-Seite einschließlich Recorder-Ausschluss (laut HA-Nachtrag `18a1523` umgesetzt, von mir nicht gelesen). Die Inhalte der neuen Tests habe ich nicht Zeile für Zeile gelesen, nur ihre Namen und Ergebnisse.
