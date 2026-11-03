@@ -23,6 +23,15 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
         set => Volatile.Write(ref _policy, value);
     }
 
+    private WorkflowPolicy? _workflow;
+
+    /// <summary>Regeln für die Annahme-Sitzungen (workflow-v1 §5.5). null = keine Workflow-Aufrufe erlaubt.</summary>
+    public WorkflowPolicy? Workflow
+    {
+        get => Volatile.Read(ref _workflow);
+        set => Volatile.Write(ref _workflow, value);
+    }
+
     private string? _leitstandPane;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<(string Target, string Text), byte> _approvedPrompts = new();
 
@@ -65,6 +74,34 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
             ? s
             : throw new HerdrProtocolException("pane.split ohne pane_id");
     }
+
+    /// <summary>workflow-v1 §5.2 Schritt 1: neuer Workspace <c>workflow</c> (ohne Fokus). Liefert die Workspace-ID.</summary>
+    public async Task<string> CreateWorkspaceAsync(string label, string cwd, CancellationToken ct)
+    {
+        var result = await RequestAsync(HerdrMethods.WorkspaceCreate, new Dictionary<string, object?>
+        {
+            ["label"] = label, ["cwd"] = cwd, ["focus"] = false,
+        }, ct).ConfigureAwait(false);
+        return result.TryGetProperty("workspace", out var ws) && ws.TryGetProperty("workspace_id", out var id) && id.GetString() is { Length: > 0 } s
+            ? s
+            : throw new HerdrProtocolException("workspace.create ohne workspace_id");
+    }
+
+    /// <summary>workflow-v1 §5.2 Schritt 3: Pane im Workspace <c>workflow</c> mit Umgebung. Liefert die neue Pane-ID.</summary>
+    public async Task<string> SplitWorkflowPaneAsync(string workspaceId, string cwd, IReadOnlyDictionary<string, string> env, CancellationToken ct)
+    {
+        var result = await RequestAsync(HerdrMethods.PaneSplit, new Dictionary<string, object?>
+        {
+            ["workspace_id"] = workspaceId, ["direction"] = "right", ["focus"] = false, ["cwd"] = cwd, ["env"] = env,
+        }, ct).ConfigureAwait(false);
+        return result.TryGetProperty("pane", out var pane) && pane.TryGetProperty("pane_id", out var id) && id.GetString() is { Length: > 0 } s
+            ? s
+            : throw new HerdrProtocolException("pane.split ohne pane_id");
+    }
+
+    /// <summary>Nur eigene Workflow-Panes (<see cref="WorkflowPolicy.OwnsPane"/>).</summary>
+    public Task ClosePaneAsync(string paneId, CancellationToken ct) =>
+        RequestAsync(HerdrMethods.PaneClose, new Dictionary<string, object?> { ["pane_id"] = paneId }, ct);
 
     public Task StartAgentAsync(string paneId, AgentStartSpec spec, TimeSpan readiness, CancellationToken ct) =>
         RequestAsync(HerdrMethods.AgentStart, new Dictionary<string, object?>
@@ -132,7 +169,7 @@ public sealed class HerdrClient(IHerdrTransport transport, TimeSpan requestTimeo
     /// <summary>Eine Anfrage, eine Verbindung. Liefert das <c>result</c>-Objekt.</summary>
     public async Task<JsonElement> RequestAsync(string method, object parameters, CancellationToken ct, TimeSpan? timeoutOverride = null)
     {
-        HerdrMethods.EnsureAllowed(method, parameters, Policy, PromptAllowed);
+        HerdrMethods.EnsureAllowed(method, parameters, Policy, PromptAllowed, Workflow);
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(timeoutOverride ?? requestTimeout);
