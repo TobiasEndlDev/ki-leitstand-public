@@ -23,5 +23,6 @@
 
   <ItemGroup>
     <ProjectReference Include="..\HerdrBridge.Approval\HerdrBridge.Approval.csproj" />
+    <ProjectReference Include="..\HerdrBridge.Rules\HerdrBridge.Rules.csproj" />
   </ItemGroup>
 </Project>

@@ -23,6 +23,15 @@ public static class AuditEvents
     public const string ProposalExecuted = "proposal_executed";
     public const string TriggerSent = "trigger_sent";
     public const string AnswerPublished = "answer_published";
+
+    // briefing-workflow P1 (power-v1 §3, §6, §9)
+    public const string PowerPolicyRejected = "power_policy_rejected";
+    public const string PowerStandbyAnnounced = "power_standby_announced";
+    public const string PowerStandbyCancelled = "power_standby_cancelled";
+    public const string PowerSuspendSimulated = "power_suspend_simulated";
+    public const string PowerSuspend = "power_suspend";
+    public const string PowerSuspendFailed = "power_suspend_failed";
+    public const string AutologonLock = "autologon_lock";
 }
 
 /// <summary>Eine Audit-Zeile (approval-v1 §8). Kein <c>tool_input</c> außer <c>summary</c>, keine Secrets.</summary>

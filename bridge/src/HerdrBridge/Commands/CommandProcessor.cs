@@ -28,7 +28,8 @@ public sealed class CommandProcessor(
     TimeProvider time,
     ILogger<CommandProcessor> logger,
     RequestIdStore? requestIds = null,
-    Leitstand.LeitstandService? leitstand = null)
+    Leitstand.LeitstandService? leitstand = null,
+    Power.PowerService? power = null)
 {
     public static readonly TimeSpan MaxAge = TimeSpan.FromSeconds(300);
     public static readonly TimeSpan MaxFuture = TimeSpan.FromSeconds(60);
@@ -40,6 +41,9 @@ public sealed class CommandProcessor(
 
     // approval-v1 §10.3: local_ai_mode zusätzlich höchstens 1 je 30 s (kein Hin- und Herschalten von Strata).
     private readonly RateLimiter _localAiLimiter = new(time, TimeSpan.FromSeconds(30));
+
+    // power-v1 §7: Rate-Limit wie local_ai_mode (1/s und 1 je 30 s).
+    private readonly RateLimiter _powerLimiter = new(time, TimeSpan.FromSeconds(30));
 
     /// <summary>Nach local_ai_mode: Strata sofort neu abfragen (gesetzt von <see cref="StrataMonitor"/>).</summary>
     public Func<CancellationToken, Task>? RefreshLocalAi { get; set; }
@@ -189,6 +193,23 @@ public sealed class CommandProcessor(
                 }
 
                 return await leitstand.AskAsync(cmd, ct).ConfigureAwait(false);
+
+            case CmdActions.PowerHold:
+            {
+                // power-v1 §7: ohne aktivierte Funktion not_enabled; Rate-Limit wie local_ai_mode.
+                if (power is not { Enabled: true })
+                {
+                    return CmdOutcome.Reject(CmdReasons.NotEnabled);
+                }
+
+                if (!_limiter.TryAcquire(cmd.Action) || !_powerLimiter.TryAcquire(cmd.Action))
+                {
+                    return CmdOutcome.Reject(CmdReasons.RateLimited);
+                }
+
+                await power.HoldAsync(cmd.Minutes!.Value, ct).ConfigureAwait(false);
+                return CmdOutcome.Ok(cmd.Minutes == 0 ? "Halt aufgehoben" : "Halt " + cmd.Minutes + " min");
+            }
 
             default: // local_ai_mode
             {

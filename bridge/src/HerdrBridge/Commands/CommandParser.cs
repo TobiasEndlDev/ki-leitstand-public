@@ -22,6 +22,7 @@ public static partial class CommandParser
         [CmdActions.JobRun] = ["job_id", "params"],
         [CmdActions.LeitstandAsk] = ["question"],
         [CmdActions.LocalAiMode] = ["mode"],
+        [CmdActions.PowerHold] = ["minutes"],
     };
 
     public static ParseResult Parse(ReadOnlySpan<byte> payload)
@@ -189,6 +190,17 @@ public static partial class CommandParser
                 }
 
                 return Ok(new Command(action, requestId, ts, Question: question));
+            }
+
+            case CmdActions.PowerHold:
+            {
+                // Prüfung der Minuten liegt in HerdrBridge.Rules (reine Funktion, power-v1 §7).
+                if (!Rules.PowerHold.TryReadMinutes(root, out var minutes))
+                {
+                    return Fail(CmdReasons.Schema, "minutes muss 0, 30, 60 oder 120 sein");
+                }
+
+                return Ok(new Command(action, requestId, ts, Minutes: minutes));
             }
 
             default: // local_ai_mode
