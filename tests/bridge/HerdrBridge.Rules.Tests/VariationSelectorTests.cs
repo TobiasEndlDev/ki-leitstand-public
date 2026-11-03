@@ -13,7 +13,7 @@ public sealed class VariationSelectorTests
     [Theory]
     [InlineData("Achtung ⚠️ hier")] // Warnzeichen mit Emoji-Selektor
     [InlineData("Herz ❤️ und ⚠️")]
-    [InlineData("⚠\U000E0100")] // einzelner Selektor aus dem Ergänzungsblock
+    [InlineData("⚠︎")] // Textdarstellung
     public void Einzelner_Selektor_nach_Nicht_ASCII_ist_erlaubt(string text) => Assert.False(Fehler(text));
 
     [Theory]
@@ -25,6 +25,9 @@ public sealed class VariationSelectorTests
     [InlineData("⚠\U000E0100\U000E0101\U000E0102")] // Folge aus dem Ergänzungsblock
     [InlineData("⚠️\U000E0100")] // gemischte Folge
     [InlineData("A\U000E0100")]
+    [InlineData("ä\U000E0100")] // N-11: nur FE0E/FE0F, sonst verdeckter Kanal
+    [InlineData("ä︁")]
+    [InlineData("⚠\U000E0100")]
     [InlineData("⚠​")] // andere unsichtbare Zeichen bleiben Fehler
     public void Folgen_oder_Selektor_nach_ASCII_bleiben_Fehler(string text) => Assert.True(Fehler(text));
 

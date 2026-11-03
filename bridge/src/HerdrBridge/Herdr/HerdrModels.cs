@@ -36,6 +36,7 @@ public sealed class PaneInfo
     public string WorkspaceId { get; set; } = "";
     public string TabId { get; set; } = "";
     public string? Label { get; set; }
+    public string? Cwd { get; set; }
     public string? Agent { get; set; }
     public string? AgentStatus { get; set; }
     public string? TerminalTitleStripped { get; set; }

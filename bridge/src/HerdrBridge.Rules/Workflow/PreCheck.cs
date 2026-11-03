@@ -200,7 +200,9 @@ public static partial class PreCheck
         var ordered = ctx.Points.Select((p, i) => (p, i))
             .OrderBy(t => t.p.Stufe switch { Stufe.Fehler => 0, Stufe.Hinweis => 1, _ => 2 }).ThenBy(t => t.i)
             .Select(t => t.p).Take(MaxPoints).ToList();
-        return new PreCheckResult(ctx.Id ?? "", ctx.Title, input.Now, input.Sha256, ampel, ordered, ctx.Kopf);
+        // M-4: trifft der Titel die Muster von C_secret/C_ip/C_host/C_mac, gilt überall die id statt des Titels
+        var title = HasSensitive(ctx.Title, input.HasSecret) ? ctx.Id ?? "" : ctx.Title;
+        return new PreCheckResult(ctx.Id ?? "", title, input.Now, input.Sha256, ampel, ordered, ctx.Kopf);
     }
 
     // ------------------------------------------------------------------ Kontext
@@ -906,7 +908,7 @@ public static partial class PreCheck
 
     /// <summary>
     /// §4.3 (1.1, N-1): NFKC; Zeichen der Kategorie Cf und andere unsichtbare Zeichen entfernen; <c>*</c>, <c>_</c>, Backtick und jeder
-    /// Unicode-Leerraum werden zu einem Leerzeichen, Folgen zu einem; in <c>&lt;…&gt;</c> entfallen Leerzeichen vor <c>&gt;</c>.
+    /// Unicode-Leerraum werden zu einem Leerzeichen, Folgen zu einem; in <c>&lt;…&gt;</c> entfallen Leerzeichen nach <c>&lt;</c> und vor <c>&gt;</c>.
     /// <paramref name="keepMarkup"/>: <c>*</c>, <c>_</c>, Backtick bleiben (für Muster mit Unterstrich, z. B. ANTHROPIC_API_KEY).
     /// </summary>
     private static (string Text, List<int> LineOf) Normalize(string[] lines, bool keepMarkup = false)
@@ -918,6 +920,11 @@ public static partial class PreCheck
             for (var i = m.Index + m.Length - 2; i > m.Index && text[i] == ' '; i--)
             {
                 drop.Add(i);
+            }
+
+            for (var i = m.Index + 1; i < m.Index + m.Length - 1 && text[i] == ' '; i++)
+            {
+                drop.Add(i); // auch Leerzeichen direkt nach '<'
             }
         }
 
@@ -936,6 +943,24 @@ public static partial class PreCheck
         return (sb.ToString(), lineOf);
     }
 
+    /// <summary>Vollbreite U+FF01–U+FF5E → ASCII, U+3000 → Leerzeichen (ohne ICU, M-5).</summary>
+    internal static string FoldFullwidth(string text)
+    {
+        if (!text.Any(ch => ch is >= (char)0xFF01 and <= (char)0xFF5E or (char)0x3000))
+        {
+            return text;
+        }
+
+        return string.Create(text.Length, text, (span, src) =>
+        {
+            for (var i = 0; i < src.Length; i++)
+            {
+                var ch = src[i];
+                span[i] = ch is >= (char)0xFF01 and <= (char)0xFF5E ? (char)(ch - 0xFEE0) : ch == (char)0x3000 ? ' ' : ch;
+            }
+        });
+    }
+
     private static (string Text, List<int> LineOf) NormalizeCore(string[] lines, bool keepMarkup)
     {
         var sb = new StringBuilder();
@@ -944,6 +969,7 @@ public static partial class PreCheck
         for (var li = 0; li < lines.Length; li++)
         {
             var raw = lines[li];
+            raw = FoldFullwidth(raw); // eigene Abbildung: NFKC wirkt unter InvariantGlobalization (ohne ICU) nicht
             try
             {
                 raw = raw.Normalize(NormalizationForm.FormKC);
@@ -1016,9 +1042,9 @@ public static partial class PreCheck
             return false;
         }
 
-        if (!IsVariationSelector(cp) || index == 0)
+        if (cp is not (0xFE0E or 0xFE0F) || index == 0)
         {
-            return true;
+            return true; // nur U+FE0E/U+FE0F dürfen (Emoji-Darstellung); alle anderen Selektoren sind ein verdeckter Kanal
         }
 
         var width = cp > 0xFFFF ? 2 : 1;

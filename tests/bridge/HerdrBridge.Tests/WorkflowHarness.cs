@@ -23,6 +23,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
     public Dictionary<string, string> Agents { get; } = [];
     public Dictionary<string, string> Panes { get; } = []; // pane_id -> workspace_id
     public Dictionary<string, string> Names { get; } = []; // pane_id -> Agentname
+    public Dictionary<string, string> Cwds { get; } = []; // pane_id -> cwd
     public string StartStatus { get; set; } = "idle";
     private int _next = 10;
 
@@ -46,7 +47,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
         switch (method)
         {
             case "session.snapshot":
-                var panes = string.Join(',', Panes.Select(q => $"{{\"pane_id\":\"{q.Key}\",\"workspace_id\":\"{q.Value}\",\"tab_id\":\"t\"}}"));
+                var panes = string.Join(',', Panes.Select(q => $"{{\"pane_id\":\"{q.Key}\",\"workspace_id\":\"{q.Value}\",\"tab_id\":\"t\",\"cwd\":{System.Text.Json.JsonSerializer.Serialize(Cwds.GetValueOrDefault(q.Key))}}}"));
                 var agents = string.Join(',', Agents.Select(q => $"{{\"pane_id\":\"{q.Key}\",\"workspace_id\":\"{Panes.GetValueOrDefault(q.Key, "w")}\",\"tab_id\":\"t\",\"name\":\"{Names.GetValueOrDefault(q.Key, "x")}\",\"agent_status\":\"{q.Value}\"}}"));
                 var ws = string.Join(',', Workspaces.Select((w, i) => $"{{\"workspace_id\":\"{w.Id}\",\"number\":{i + 1},\"label\":\"{w.Label}\"}}"));
                 return Ok("{\"type\":\"session_snapshot\",\"snapshot\":{\"protocol\":22,\"workspaces\":[" + ws + "],\"tabs\":[],\"panes\":[" + panes + "],\"agents\":[" + agents + "]}}");
@@ -57,6 +58,7 @@ internal sealed class ScriptedHerdr : IHerdrTransport
             case "pane.split":
                 var pane = p.GetProperty("workspace_id").GetString() + ":p" + _next++;
                 Panes[pane] = p.GetProperty("workspace_id").GetString()!;
+                Cwds[pane] = p.GetProperty("cwd").GetString()!;
                 return Ok("{\"type\":\"pane_info\",\"pane\":{\"pane_id\":\"" + pane + "\",\"workspace_id\":\"w\",\"tab_id\":\"t\"}}");
             case "agent.start":
                 Agents[p.GetProperty("pane_id").GetString()!] = StartStatus;
