@@ -517,19 +517,30 @@ public sealed partial class WorkflowService
         var patterns = _patterns ?? HerdrBridge.SecretGuard.SecretPatterns.Load(null, m => _logger.LogWarning("Muster: {Message}", m));
         var result = PreCheck.Run(new PreCheckInput(text, register, labels,
             t => HerdrBridge.SecretGuard.SecretPatterns.Scan(t, patterns).Count > 0, now, hash));
+        // N-7/N-9: Junction als Projektordner zuerst prüfen, bevor etwas verworfen oder verändert wird
+        var dir = Path.Combine(ProjectsDir, id);
+        if (Directory.Exists(dir) && new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
+        {
+            await RejectAsync(path, name, "link", ct).ConfigureAwait(false);
+            return;
+        }
+
+        // M-3/M-4: Secret/interne Adresse → gesperrt, und dann überall die id statt des Titels
+        var blocking = result.Punkte.Where(p => p.Stufe == Stufe.Fehler && p.Code is "C_secret" or "C_ip" or "C_host" or "C_mac").ToList();
+        if (blocking.Count > 0 && result.Title != id)
+        {
+            result = result with { Title = id };
+        }
+
         if (existing is { Status: BriefingStatus.ZurEntscheidung })
         {
             await PublishResolvedAsync(existing, "verworfen", ct).ConfigureAwait(false);
         }
 
+        // N-9: den alten Eintrag vor den Dateioperationen entfernen – ein Fehler danach lässt nie eine alte Ampel weiterleben.
         // Ein neueres Briefing derselben id ersetzt ein wartendes (§5.1): kein Ablehnungsgrund, nur Ablage des alten Inhalts.
-        var dir = Path.Combine(ProjectsDir, id);
-        if (Directory.Exists(dir) && new DirectoryInfo(dir).Attributes.HasFlag(FileAttributes.ReparsePoint))
-        {
-            await RejectAsync(path, name, "link", ct).ConfigureAwait(false); // N-7: Junction als Projektordner
-            return;
-        }
-
+        _state.Briefings.RemoveAll(b => b.Id == id);
+        _dirty = true;
         ArchiveOld(dir);
         Directory.CreateDirectory(dir);
 
@@ -543,7 +554,6 @@ public sealed partial class WorkflowService
         _audit.Write(new AuditEntry(AuditEvents.VorpruefungDone, Summary: $"id={id} ampel={result.Ampel} fehler={result.Count(Stufe.Fehler)} hinweis={result.Count(Stufe.Hinweis)} nicht_geprueft={result.Count(Stufe.NichtGeprueft)}"));
 
         _state.Intakes.Add(now);
-        _state.Briefings.RemoveAll(b => b.Id == id);
         var entry = new BriefingEntry
         {
             Id = id,
@@ -562,13 +572,13 @@ public sealed partial class WorkflowService
         _dirty = true;
 
         // §5.1 (1.1, M-3): Secret/interne Adresse im Briefing → keine Cloud-Sitzung, sofort zur Entscheidung (gesperrt)
-        var blocking = result.Punkte.Where(p => p.Stufe == Stufe.Fehler && p.Code is "C_secret" or "C_ip" or "C_host" or "C_mac").ToList();
         if (blocking.Count > 0)
         {
             entry.Ergebnis = SessionDone.Gesperrt;
             entry.AmpelWirksam = Ampel.Rot;
             entry.AnnehmenErlaubt = false;
-            entry.PushText = $"{(entry.Title.Length > 0 ? entry.Title : id)} · enthält Secret/interne Adresse – bitte maskieren und neu senden";
+            entry.Title = id;
+            entry.PushText = $"{id} · enthält Secret/interne Adresse – bitte maskieren und neu senden";
             entry.Befunde = [.. blocking.Select(p => p.Text.Length > 120 ? p.Text[..120] : p.Text)];
             _audit.Write(new AuditEntry(AuditEvents.SessionSkipped, Summary: $"id={id} codes={string.Join(',', blocking.Select(p => p.Code).Distinct())}"));
             await ToDecisionAsync(entry, ct).ConfigureAwait(false);
@@ -888,7 +898,8 @@ public sealed partial class WorkflowService
         var pane = snapshot.Panes.FirstOrDefault(p => p.PaneId == e.PaneId);
         var agent = snapshot.Agents.FirstOrDefault(a => a.PaneId == e.PaneId);
         var own = workspace is not null && pane is not null && pane.WorkspaceId == workspace.WorkspaceId
-            && (agent is null || agent.Name == WorkflowPolicy.AgentName(e.Id));
+            && (agent is null || agent.Name == WorkflowPolicy.AgentName(e.Id))
+            && (pane?.Cwd is not { } cwd || string.Equals(cwd.TrimEnd((char)92, (char)47), Path.Combine(ProjectsDir, e.Id).TrimEnd((char)92, (char)47), StringComparison.OrdinalIgnoreCase));
         if (!own)
         {
             _policy?.RemovePane(e.PaneId);

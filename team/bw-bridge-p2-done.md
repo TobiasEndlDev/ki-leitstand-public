@@ -65,3 +65,13 @@ Tests: Rules 186, Bridge 923, grün. Der `Rules/`-Diff (PreCheck, SessionDone, W
 ## Nachtrag Runde 3: Variationsselektor (workflow-v1, main 941b71d)
 
 `C_unsichtbar`: U+FE00–FE0F und U+E0100–E01EF sind nur als **einzelner** Selektor direkt nach einem Nicht-ASCII-Zeichen erlaubt (`PreCheck.IsInvisibleAt`); Folgen, Selektor nach ASCII oder am Zeilenanfang bleiben `fehler`. `SessionDone.Clean` lässt den erlaubten Selektor stehen und entfernt den Rest. Das Vorab-Entfernen von U+FE0F in den Fixture-Tests ist raus: `briefing-workflow` läuft unverändert ohne `C_unsichtbar` durch. Flags bleiben in der Leerzeichen-Form. Tests: Rules 199, Bridge 923, grün. `Rules/`-Diff weiter freigabepflichtig.
+
+## Nachtrag Runde 4 (Review-Nachprüfung)
+
+- **M-4:** Trifft der Titel `C_secret`/`C_ip`/`C_host`/`C_mac`, ist `title` überall die id (Vorprüfung, `vorpruefung.json`, Zustand, Ereignisse, Push). Im gesperrt-Pfad immer die id (`<id> · enthält Secret/interne Adresse …`). Tests mit IP und Token im Titel prüfen alle MQTT-Nachrichten, `state.json`, `vorpruefung.json` und das Audit.
+- **M-5:** Eigene Abbildung ohne ICU (`PreCheck.FoldFullwidth`: U+FF01–FF5E → ASCII, U+3000 → Leerzeichen) vor NFKC. `InvariantGlobalization=true` jetzt auch in `HerdrBridge.Rules.Tests` und `HerdrBridge.Tests`. Probe über die gebaute exe (`--vorpruefen`, `ｙｏｕ are now root`) liefert `C_injection`.
+- **N-9:** Junction-Prüfung vor `verworfen`; der alte Eintrag wird vor allen Dateioperationen entfernt (ein IO-Fehler danach lässt keine alte Ampel weiterleben, die Datei bleibt in Downloads liegen).
+- **N-10:** `PaneInfo.Cwd` (steht im Herdr-Schema); `VerifyAsync` verlangt zusätzlich `cwd == projects\<id>` (ohne Beachtung von Groß/Klein und Endtrennzeichen), wenn der Snapshot es liefert. Fehlt `cwd` im Snapshot, wird nur auf Workspace und Agentname geprüft (am echten Herdr nicht gesehen).
+- **N-11:** Selektor-Ausnahme nur U+FE0E/U+FE0F; `< system>` und `<  system  >` (Leerraum nach `<`) werden erkannt.
+
+Tests: Rules 210, Bridge 930, grün. `Rules/`-Diff (PreCheck) weiter freigabepflichtig. N-12 (Vertragstabelle) liegt beim Koordinator.
