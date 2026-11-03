@@ -103,6 +103,27 @@ public sealed class WorkflowIntakeTests
         Assert.Contains(name, notice.GetProperty("text").GetString(), StringComparison.Ordinal);
     }
 
+    [Theory]
+    [InlineData(4000, '[')]
+    [InlineData(8000, '[')]
+    [InlineData(4000, '{')]
+    public async Task Tief_verschachtelter_Kopf_wird_abgelehnt_ohne_Absturz(int tiefe, char klammer)
+    {
+        await using var h = new WorkflowHarness();
+        await h.InitAsync();
+        await h.DropAsync("briefing-tief.md", "---\nbriefing: 1\nid: tief\nx: " + new string(klammer, tiefe) + "\n---\ntext");
+        Assert.Contains(h.Audit.Entries, a => a.Event == "briefing_rejected" && a.Reason == "kopf");
+    }
+
+    [Fact]
+    public async Task Tief_verschachtelte_Sequenz_im_Kopf_wird_abgelehnt()
+    {
+        await using var h = new WorkflowHarness();
+        await h.InitAsync();
+        await h.DropAsync("briefing-tief.md", "---\nbriefing: 1\nid: tief\nx: " + string.Concat(Enumerable.Repeat("- ", 3000)) + "\n---\ntext");
+        Assert.Contains(h.Audit.Entries, a => a.Event == "briefing_rejected" && a.Reason == "kopf");
+    }
+
     [Fact]
     public async Task Ungueltiges_UTF8_wird_abgelehnt()
     {

@@ -50,6 +50,7 @@ public sealed record ProjectRegister(
 
         try
         {
+            YamlGuard.EnsureShallow(yaml);
             if (new DeserializerBuilder().Build().Deserialize<object?>(yaml) is not IDictionary<object, object> root
                 || !YamlValue.TryGet(root, "v", out var v) || v is not "0")
             {
@@ -112,6 +113,7 @@ public sealed record WorkflowSettings(string ModelAnnahme, int MaxSessions, int 
 
         try
         {
+            YamlGuard.EnsureShallow(yaml);
             if (new DeserializerBuilder().Build().Deserialize<object?>(yaml) is not IDictionary<object, object> root
                 || !YamlValue.TryGet(root, "v", out var v) || v is not "1")
             {

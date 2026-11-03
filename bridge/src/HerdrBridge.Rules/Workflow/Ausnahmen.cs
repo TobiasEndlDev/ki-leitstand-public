@@ -48,6 +48,7 @@ public sealed partial record AusnahmenSet(bool Valid, IReadOnlyList<DatenAusnahm
 
         try
         {
+            YamlGuard.EnsureShallow(yaml);
             new YamlStream().Load(new System.IO.StringReader(yaml)); // doppelte Schlüssel o. ä. werfen
             if (new DeserializerBuilder().Build().Deserialize<object?>(yaml) is not IDictionary<object, object> root
                 || !YamlValue.TryGet(root, "v", out var v) || v is not "1")
