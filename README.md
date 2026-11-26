@@ -1,27 +1,28 @@
-> **Hinweis:** Bereinigte Kopie des privaten Arbeits-Repos. Namen weiterer Personen und lokale Pfade wurden ersetzt; Historie und Datum aller Commits sind unverändert.
-
 # KI-Leitstand
 
-Ein Leitstand für mehrere KI-Agenten, eingebunden in die Hausautomatisierung (Home Assistant). Er zeigt, welcher Agent woran arbeitet und wer auf eine Freigabe wartet, und nimmt Freigaben und Aufträge entgegen. Ein Sprachmodell auf eigener Hardware überwacht die Agenten und fasst zusammen.
+Der KI-Leitstand bündelt die Aufsicht über mehrere KI-Agenten und ist in die Hausautomatisierung (Home Assistant) eingebunden. Er zeigt, welcher Agent woran arbeitet und wer auf eine Freigabe wartet, und nimmt Freigaben und Aufträge entgegen. Ein Sprachmodell auf eigener Hardware überwacht die Agenten und fasst ihren Stand zusammen.
 
 **Leitsatz: Lokal denken, in der Cloud bauen, kontrolliert ausführen.**
 
 - **Lokal** läuft alles, was private Daten berührt oder dauerhaft mitläuft.
 - **In der Cloud** entsteht der Code, mit Daten, die vorher eingestuft und bei Bedarf maskiert wurden.
-- **Ausführen** darf kein Sprachmodell direkt. Befehle laufen nur über ein eigenes Programm mit fester Erlaubnisliste, und erst nach meiner Freigabe.
+- **Steuern** darf kein Sprachmodell die Agenten direkt. Das überwachende Modell kann nur vorschlagen. Ausgeführt wird von einem eigenen Programm mit fester Erlaubnisliste und, außer bei „Stopp“, erst nach meiner Freigabe am Handy.
 
-**Stand:** Im Einsatz. Alle geplanten Phasen sind umgesetzt, die Berichte liegen in [`phase-reports/`](phase-reports).
+**Stand:** Im Einsatz. Die Phasen des Auftrags sind umgesetzt, die Berichte liegen in [`phase-reports/`](phase-reports). Der danach begonnene Auftragseingang ist bis zur Vorprüfung gebaut. Seine Fortsetzung ist das Projekt Jarvis.
+
+> **Zur Veröffentlichung:** Dies ist eine bereinigte Kopie meines privaten Arbeits-Repos. Namen, lokale Pfade und private Angaben sind ersetzt. Berichte und Aufträge mit Einzelheiten zur Wohnung sind nicht enthalten. Die Datumsangaben der Commits sind unverändert.
 
 ## Was hier zu sehen ist
 
 | Thema | Wo |
 | --- | --- |
-| Datenrichtlinie: Welche Daten dürfen zu welchem Dienst (Rot, Gelb, Grün) | [`AI-ROUTING.md`](AI-ROUTING.md) |
-| Auftrag, Architektur und Sicherheitsmodell | [`briefing-lokale-ki-v1.md`](briefing-lokale-ki-v1.md) |
+| Datenrichtlinie: welche Daten zu welchem Dienst dürfen (Rot, Gelb, Grün), samt befristeter Ausnahmen | [`AI-ROUTING.md`](AI-ROUTING.md) |
+| Auftrag, Architektur und Sicherheitsmodell mit Bedrohungen und Restrisiken | [`briefing-lokale-ki-v1.md`](briefing-lokale-ki-v1.md) |
 | Das Programm, das Befehle prüft und ausführt (C#) | [`bridge/`](bridge) |
-| Arbeitsablauf vom Auftrag bis zur Abnahme, mit Vorprüfung jedes Auftrags | [`workflow/`](workflow) |
-| Aufträge, Rückfragen und Reviews der Agenten im Original | [`team/`](team), [`review/`](review) |
+| Verträge zwischen den Bausteinen und die Tests dazu | [`contracts/`](contracts), [`tests/`](tests) |
+| Eingang und Vorprüfung neuer Aufträge vor meiner Annahme | [`workflow/`](workflow) |
+| Aufträge, Rückfragen und Reviews der Agenten | [`team/`](team), [`review/`](review) |
 
-## Technische Kurzfassung
+## Für Technikerinnen und Techniker
 
-Lokale KI (Strata mit Qwen3.8-Flash-Next) als Haus-Agent für Home Assistant und als Leitstand für die Herdr-Agenten: HA zeigt den Zustand aller Agenten, nimmt Freigaben und Aufträge entgegen, ausgeführt wird nur über die deterministische `herdr-ha-bridge` mit Allowlist. Auftrag, Architektur, Sicherheitsmodell und Phasen stehen in [`briefing-lokale-ki-v1.md`](briefing-lokale-ki-v1.md), die Agenten-Prompts in [`prompts-lokale-ki-v1.md`](prompts-lokale-ki-v1.md), die Startanleitung in [`ANLEITUNG-START.md`](ANLEITUNG-START.md). Echte Netzdaten stehen nur im nicht versionierten Ordner `local/`; versionierte Dateien verwenden Platzhalter wie `<PC_TS_IP>` und `<HA_TS_IP>`.
+Ein lokal betriebenes Sprachmodell dient als Haus-Agent für Home Assistant und als Leitstand für die Agenten, die nebeneinander in Herdr laufen. Befehle führt ausschließlich die `herdr-ha-bridge` aus, ein C#-Programm mit fester Erlaubnisliste. Die Agenten-Anweisungen stehen in [`prompts-lokale-ki-v1.md`](prompts-lokale-ki-v1.md), die Startanleitung in [`ANLEITUNG-START.md`](ANLEITUNG-START.md). Echte Netzdaten stehen nur im nicht versionierten Ordner `local/`. Versionierte Dateien verwenden Platzhalter.
