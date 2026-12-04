@@ -8,7 +8,7 @@ Der KI-Leitstand bündelt die Aufsicht über mehrere KI-Agenten und ist in die H
 - **In der Cloud** entsteht der Code, mit Daten, die vorher eingestuft und bei Bedarf maskiert wurden.
 - **Steuern** darf kein Sprachmodell die Agenten direkt. Das überwachende Modell kann nur vorschlagen. Ausgeführt wird von einem eigenen Programm mit fester Erlaubnisliste und, außer bei „Stopp“, erst nach meiner Freigabe am Handy.
 
-**Stand:** Im Einsatz. Die Phasen des Auftrags sind umgesetzt. Die Berichte liegen in [`phase-reports/`](phase-reports), soweit sie keine Einzelheiten zur Wohnung enthalten. Der danach begonnene Auftragseingang ist bis zur Vorprüfung gebaut. Seine Fortsetzung ist das Projekt [Jarvis](https://github.com/tobi3844/jarvis-architecture-public).
+**Stand:** Im Einsatz. Die Phasen des Auftrags sind umgesetzt. Die Berichte liegen in [`phase-reports/`](phase-reports), soweit sie keine Einzelheiten zur Wohnung enthalten. Der danach begonnene Auftragseingang ist bis zur Vorprüfung gebaut. Seine Fortsetzung ist das Projekt [Jarvis](https://github.com/TobiasEndlDev/jarvis-architecture-public).
 
 > **Zur Veröffentlichung:** Dies ist eine bereinigte Kopie meines privaten Arbeits-Repos. Namen, lokale Pfade und private Angaben sind ersetzt. Berichte und Aufträge mit Einzelheiten zur Wohnung sind nicht enthalten. Die Datumsangaben der Commits sind unverändert.
 
